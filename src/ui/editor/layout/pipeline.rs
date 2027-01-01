@@ -15,19 +15,24 @@ use crate::{
     object::{Editing, operation},
     ui::{
         editor::{step_name, step_title, text_field::text_field},
-        theme::{self, Icon},
+        theme::{self, Button, Icon},
     },
 };
 
-/// Shows the pipeline's steps in order, what is wrong with the pipeline as a whole, and a button
-/// to add a step.
-pub(super) fn steps(
-    ui: &mut egui::Ui,
-    editing: &Editing,
-    model: &Model,
-    requests: &mut MessageWriter<Action>,
-    actions: &mut Actions,
-) {
+/// Shows a button that opens the window for adding a step or a module, once there is a pipeline to
+/// add it to.
+pub(super) fn add_button(ui: &mut egui::Ui, model: &Model, requests: &mut MessageWriter<Action>) {
+    if model.pipeline().is_none() {
+        return;
+    }
+    let add = ui.add(Button::primary("+ Add").full_width());
+    if add.on_hover_text(Action::Add.hint()).clicked() {
+        requests.write(Action::Add);
+    }
+}
+
+/// Shows the pipeline's steps in order, and what is wrong with the pipeline as a whole.
+pub(super) fn steps(ui: &mut egui::Ui, editing: &Editing, model: &Model, actions: &mut Actions) {
     let Some((target, status, ..)) = model.targets.iter().next() else {
         ui.weak("Nothing is open. A model's steps are listed here.");
         return;
@@ -80,10 +85,6 @@ pub(super) fn steps(
                 });
             });
         });
-    }
-    let add = ui.button(format!("+ {}", Action::AddStep.name()));
-    if add.on_hover_text(Action::AddStep.hint()).clicked() {
-        requests.write(Action::AddStep);
     }
     pipeline_error(ui, status);
 }

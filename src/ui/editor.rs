@@ -3,7 +3,7 @@
 //! tools are drawn over the view.
 //!
 //! Nothing here changes the object directly. Changes are sent as commands, except for text that is
-//! typed into a script: [`crate::object::Editing`] holds that until it settles.
+//! typed into a script or a module: [`crate::object::Editing`] holds that until it settles.
 
 use std::path::Path;
 
@@ -36,7 +36,7 @@ mod view_cube;
 use frame_rate::FrameRate;
 use layout::Functions;
 #[cfg(test)]
-pub use library::BLANK;
+pub use library::{MODULE, SCRIPT};
 
 /// Adds the panels around the 3D view, the toolbar and the tools in the view.
 pub struct EditorPlugin;

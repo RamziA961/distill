@@ -7,20 +7,41 @@ use std::collections::BTreeMap;
 use bevy::{asset::AssetMut, prelude::*};
 use distill_bevy::ScriptModules;
 
-use super::OpenObject;
+use super::{Editing, OpenObject};
 use crate::error::UserError;
 
-/// Adds the module `name`, or replaces its text.
+/// The initial text of a new module.
+pub const BLANK_MODULE: &str = "\
+// The steps of this object can share what is declared here. They import it by the name of the
+// module: for one called `wheel`, with `import object::wheel::size;`.
+//
+// Functions are declared in the same way as in a step, but a module has no `sdf`.
+
+override size: f32 = 1.0;
+";
+
+/// A name for a new module, such as `module_1`, that is not `taken`.
+pub fn free_module_name(taken: impl Fn(&str) -> bool) -> String {
+    let names = (1..).map(|number| format!("module_{number}"));
+    let mut free = names.filter(|name| !taken(name));
+    free.next().expect("there is always another number")
+}
+
+/// Adds the module `name` and selects it, or replaces the text of the one that there is.
 pub fn set_module(
     In((name, text)): In<(String, String)>,
     object: Option<Res<OpenObject>>,
     mut modules: ResMut<Assets<ScriptModules>>,
+    editing: Option<ResMut<Editing>>,
 ) -> Result<(), UserError> {
     distill_gpu::check_module_name(&name)
         .map_err(|error| UserError::new(format!("The module was not set: {error}.")))?;
-    opened(object.as_deref(), &mut modules)?
-        .0
-        .insert(name, text);
+    let mut modules = opened(object.as_deref(), &mut modules)?;
+    let is_new = modules.0.insert(name.clone(), text).is_none();
+    // This does not exist without a window.
+    if let Some(mut editing) = editing.filter(|_| is_new) {
+        editing.select_module(name);
+    }
     Ok(())
 }
 

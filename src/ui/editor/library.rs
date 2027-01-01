@@ -1,6 +1,6 @@
-//! The window for adding a step. It shows the ready-made and the built-in steps, each with a
-//! picture of what it does. Typing a few letters finds a step. It is also possible to add a
-//! blank script and write it.
+//! The window for adding a step or a module. It shows the ready-made and the built-in steps, each
+//! with a picture of what it does. Typing a few letters finds a step. It is also possible to add a
+//! script or a module to write.
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
@@ -16,17 +16,19 @@ use crate::{
     action::Action,
     command::RunCommand,
     object::{
-        ModelSize, OpenObject, operation,
+        BLANK_MODULE, Editing, ModelSize, OpenObject, operation,
         ready_made::{Category, READY_MADE, ReadyMade, in_words},
     },
     ui::{
         dialog,
-        theme::{self, PRIMARY, padding, picture, space},
+        theme::{self, Button, PRIMARY, padding, picture, space},
     },
 };
 
-/// The button that adds a step with a blank script.
-pub const BLANK: &str = "Blank script";
+/// The button that adds a step with a script to write.
+pub const SCRIPT: &str = "+ Script";
+/// The button that adds a module to write.
+pub const MODULE: &str = "+ Module";
 
 const COLUMNS: usize = 5;
 const PICTURE: egui::Vec2 = egui::vec2(104.0, 78.0);
@@ -44,7 +46,7 @@ const CARDS_HEIGHT: f32 = 3.0 * (PICTURE.y + CARD_MARGIN + TITLE_HEIGHT) + 2.0 *
 /// same.
 const ABOUT_HEIGHT: f32 = 84.0;
 
-/// Adds the window for adding a step.
+/// Adds the window for adding a step or a module.
 pub struct LibraryPlugin;
 
 impl Plugin for LibraryPlugin {
@@ -66,7 +68,7 @@ struct Open {
     category: Option<Category>,
     /// Which of the cards that were found is picked. Enter adds it.
     picked: usize,
-    /// The command for the step that was chosen, until it can be carried out.
+    /// The command for what was chosen, until it can be carried out.
     chosen: Option<Command>,
 }
 
@@ -80,14 +82,14 @@ struct Card {
     adds: Command,
 }
 
-/// Opens the window when asked, if there is a pipeline to which a step can be added.
+/// Opens the window when asked, if there is a pipeline to add to.
 fn open(
     mut actions: MessageReader<Action>,
     mut window: ResMut<LibraryWindow>,
     model: Model,
     mut contexts: EguiContexts,
 ) -> Result {
-    let asked = actions.read().any(|action| *action == Action::AddStep);
+    let asked = actions.read().any(|action| *action == Action::Add);
     if asked && window.0.is_none() && model.pipeline().is_some() {
         window.0 = Some(Open {
             cards: cards(contexts.ctx_mut()?),
@@ -140,14 +142,15 @@ fn built_in_card(ctx: &egui::Context, operation: Operation) -> Card {
     }
 }
 
-/// Draws the window while it is open, and sends the command for the step that was chosen. For a
-/// ready-made step, the command has to wait for the model's size, which is asked for as soon as
-/// the window opens.
+/// Draws the window while it is open, and sends the command for what was chosen. For a ready-made
+/// step, the command has to wait for the model's size, which is asked for as soon as the window
+/// opens.
 fn draw(
     mut contexts: EguiContexts,
     mut window: ResMut<LibraryWindow>,
     model: Model,
     object: Option<Res<OpenObject>>,
+    editing: Res<Editing>,
     mut size: ModelSize,
     mut commands: MessageWriter<RunCommand>,
 ) -> Result {
@@ -161,7 +164,7 @@ fn draw(
     let measuring = (size.of(&object, &pipeline.steps)).is_err_and(|error| error.is_not_ready());
     let ctx = contexts.ctx_mut()?;
     let (chosen, left) = dialog::modal(ctx, "library", |ui, on_top| {
-        contents(ui, open, on_top, model.is_empty())
+        contents(ui, open, &model, &editing, on_top)
     });
     open.chosen = open.chosen.take().or(chosen);
     let needs_size = |command: &mut Command| matches!(command, Command::AddStep { ready_made, .. } if ready_made.is_some());
@@ -176,9 +179,15 @@ fn draw(
 }
 
 /// The search field, the cards that it finds, a description of the one that is picked, and the
-/// button for a blank script. Returns the command that adds the chosen step. The keys only apply
-/// to this window while it is `on_top`.
-fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Option<Command> {
+/// buttons for a script and a module to write. Returns the command that adds what was chosen. The
+/// keys only apply to this window while it is `on_top`.
+fn contents(
+    ui: &mut egui::Ui,
+    open: &mut Open,
+    model: &Model,
+    editing: &Editing,
+    on_top: bool,
+) -> Option<Command> {
     let card_width = PICTURE.x + 2.0 * CARD_MARGIN;
     let columns = COLUMNS as f32;
     let cards_width = columns * card_width + (columns - 1.0) * GAP;
@@ -202,7 +211,7 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
         (moved, pressed(egui::Key::Enter))
     });
 
-    theme::title(ui, "Add a step");
+    theme::title(ui, "Add a step or a module");
     let search = egui::TextEdit::singleline(&mut open.search)
         .hint_text("Search")
         .margin(padding::FIELD)
@@ -298,16 +307,32 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, on_top: bool, empty: bool) -> Op
     }
 
     ui.separator();
-    let hint = match empty {
+    let about_script = match model.is_empty() {
         true => "Write a script of your own, starting with a ball",
         false => "Write a script of your own, starting with one that changes nothing",
     };
-    let blank = ui.button(BLANK).on_hover_text(hint).clicked();
-    blank.then_some(Command::AddStep {
-        name: None,
-        script: None,
-        built_in: None,
-        ready_made: None,
+    let about_module = "Write values and functions that several steps share";
+    let (script, module) = ui
+        .horizontal(|ui| {
+            let script = ui.add(Button::secondary(SCRIPT));
+            let module = ui.add(Button::secondary(MODULE));
+            (
+                script.on_hover_text(about_script).clicked(),
+                module.on_hover_text(about_module).clicked(),
+            )
+        })
+        .inner;
+    if script {
+        return Some(Command::AddStep {
+            name: None,
+            script: None,
+            built_in: None,
+            ready_made: None,
+        });
+    }
+    module.then(|| Command::SetModule {
+        name: model.new_module_name(editing),
+        text: BLANK_MODULE.to_string(),
     })
 }
 

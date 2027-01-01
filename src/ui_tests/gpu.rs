@@ -607,12 +607,12 @@ fn steps_share_a_module_that_is_saved_with_the_object() {
 /// Adds the ready-made step with the title `title` from the window, once the model has been
 /// measured.
 fn add_ready_made(app: &mut TestApp, title: &str) {
-    app.click(ADD_STEP);
+    app.click(ADD);
     // The step may be further down than the window shows.
     app.send(egui::Event::Text(title.to_string()));
     app.settle();
     app.click(title);
-    app.run_until(|app| !app.shows(BLANK));
+    app.run_until(|app| !app.shows(SCRIPT));
     app.settle();
 }
 

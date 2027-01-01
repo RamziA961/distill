@@ -28,8 +28,8 @@ pub enum Action {
     ViewFront,
     ViewSide,
     ViewTop,
-    /// Opens the window for adding a step.
-    AddStep,
+    /// Opens the window for adding a step or a module.
+    Add,
     /// Shows the source mesh in place of the result, or the result again.
     ShowSource,
     /// Opens the dialog for the model's size in reality.

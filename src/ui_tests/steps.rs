@@ -34,6 +34,16 @@ fn undoing_while_typing_undoes_the_typing_and_not_the_step() {
 }
 
 #[test]
+fn a_removed_step_comes_back_with_what_was_typed_last() {
+    let mut app = edited();
+    app.type_in_script(TYPED);
+    run(&mut app, distill_protocol::Command::RemoveStep { step: 0 });
+    assert!(!app.shows(&first_step()));
+    app.press(egui::Key::Z, CTRL);
+    assert!(app.script().contains(TYPED));
+}
+
+#[test]
 fn saving_straight_after_typing_saves_what_was_typed() {
     let dir = folder("typed");
     let file = dir.join("typed.distill");
@@ -60,11 +70,11 @@ fn every_step_there_is_can_be_searched_for_and_added() {
             .to_string()
     });
     for name in ready_made.chain(built_in) {
-        app.click(ADD_STEP);
+        app.click(ADD);
         app.send(egui::Event::Text(name.clone()));
         app.settle();
         app.press(egui::Key::Enter, NONE);
-        assert!(!app.shows(BLANK), "the window is still open after {name}");
+        assert!(!app.shows(SCRIPT), "the window is still open after {name}");
         let step = format!(" 1. {name}");
         let listed = [Icon::Script, Icon::BuiltIn]
             .iter()
@@ -79,7 +89,7 @@ fn every_step_there_is_can_be_searched_for_and_added() {
 #[test]
 fn the_step_window_is_left_without_adding_one() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
-    app.click(ADD_STEP);
+    app.click(ADD);
     assert!(app.shows("Hollow") && app.shows("Twist"));
     app.send(egui::Event::Text("resin".to_string()));
     app.settle();
@@ -92,7 +102,7 @@ fn the_step_window_is_left_without_adding_one() {
 #[test]
 fn the_arrows_pick_and_a_click_adds() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
-    app.click(ADD_STEP);
+    app.click(ADD);
     app.press(egui::Key::ArrowRight, NONE);
     app.press(egui::Key::ArrowRight, NONE);
     app.press(egui::Key::ArrowLeft, NONE);
@@ -100,7 +110,7 @@ fn the_arrows_pick_and_a_click_adds() {
     let first = |name: &str| format!("{} 1. {name}", Icon::Script.glyph());
     assert!(app.shows(&first(&READY_MADE[1].step_name())));
     app.press(egui::Key::Z, CTRL);
-    app.click(ADD_STEP);
+    app.click(ADD);
     app.click("Print");
     app.click("Flat base");
     assert!(app.shows(&first("flat base")));
@@ -111,7 +121,7 @@ fn the_arrows_pick_and_a_click_adds() {
 #[test]
 fn a_ready_made_step_starts_at_the_models_size() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
-    app.click(ADD_STEP);
+    app.click(ADD);
     app.click("Print");
     app.click("Hollow");
     let started = app.script();
@@ -122,7 +132,7 @@ fn a_ready_made_step_starts_at_the_models_size() {
 #[test]
 fn only_the_dialog_on_top_has_the_keys() {
     let mut app = edited();
-    app.click(ADD_STEP);
+    app.click(ADD);
     app.press(egui::Key::N, CTRL);
     assert!(
         !app.shows("Discard"),
@@ -140,7 +150,7 @@ fn only_the_dialog_on_top_has_the_keys() {
     assert!(!app.shows("Discard") && app.shows("Hollow"));
 
     // The step window is on top again, so it gets the keys.
-    app.click("Blank script");
+    app.click(SCRIPT);
     assert!(!app.shows("Hollow"));
     assert!(!app.quit);
 }
@@ -148,7 +158,7 @@ fn only_the_dialog_on_top_has_the_keys() {
 #[test]
 fn a_category_shows_its_steps_alone_and_a_search_looks_in_all() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
-    app.click(ADD_STEP);
+    app.click(ADD);
     app.click("Print");
     assert!(app.shows("Hollow") && !app.shows("Ball") && !app.shows("True distances"));
     app.click("Repair");
@@ -319,7 +329,7 @@ fn an_object_saved_before_opens_with_its_values_in_its_scripts() {
 #[test]
 fn a_unit_is_picked_from_a_list() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
-    app.click(ADD_STEP);
+    app.click(ADD);
     app.click("Ball");
     app.run_until(|app| !app.lists_of("unit").is_empty());
     let before = app.script();
@@ -348,7 +358,7 @@ fn a_unit_is_picked_from_a_list() {
 #[test]
 fn a_choice_is_picked_from_a_list() {
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
-    app.click(ADD_STEP);
+    app.click(ADD);
     app.click("Cylinder");
     // The choices of the script are known once it has compiled.
     app.run_until(|app| !app.lists_of("Union").is_empty());

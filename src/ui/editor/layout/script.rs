@@ -1,12 +1,11 @@
-//! The script editor, with the script of the selected step and what is wrong with it. If a
-//! module is selected, its text is here instead, to read.
+//! The script editor, with the text of the selected step or module and what is wrong with it.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
 
 use super::{Model, Selected, functions};
 use crate::{
-    object::{Editing, OpenScript},
+    object::{Editing, OpenText, TextOf},
     ui::{
         editor::{
             Editor, ScriptPlace, highlight,
@@ -36,34 +35,49 @@ pub(super) fn contents(
     model: &Model,
     now: f64,
 ) {
-    let (index, step) = match model.selected(editing) {
-        Some(Selected::Step(index, step)) => (index, step),
-        Some(Selected::Module(name, text)) => {
-            module(ui, editor, model, name, text);
-            return;
-        }
-        None => {
-            ui.weak(match model.targets.is_empty() {
-                true => "Start a new object, import a mesh or open an object to begin.",
-                false => "Add a step to write its script.",
-            });
-            return;
-        }
+    let Some(selected) = model.selected(editing) else {
+        ui.weak(match model.targets.is_empty() {
+            true => "Start a new object, import a mesh or open an object to begin.",
+            false => "Add a step to write its script.",
+        });
+        return;
     };
-    let runs = step.script().is_some();
-    let problems = match (&editing.open, runs) {
-        (Some(open), true) => problems(open, index, editor, model),
+    let title = match selected {
+        Selected::Step(index, step) => step_title(index, step, &model.asset_server),
+        Selected::Module(name, _) => name.to_string(),
+    };
+    let has_text = match selected {
+        Selected::Step(_, step) => step.script().is_some(),
+        Selected::Module(..) => true,
+    };
+    let problems = match &editing.open {
+        Some(open) if has_text => problems(open, &selected, editor, model),
         _ => Problems::default(),
     };
-    let title = step_title(index, step, &model.asset_server);
-    let show_note = header(ui, &title, &problems, &mut editor.script, |ui| {
-        if runs {
-            functions_button(ui, &mut editor.functions);
-        }
+    let mut show_note = false;
+    ui.horizontal(|ui| {
+        ui.strong(title);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // In a browser, there is only one window.
+            if !cfg!(target_family = "wasm") {
+                move_button(ui, &mut editor.script);
+            }
+            if has_text {
+                functions_button(ui, &mut editor.functions);
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if let Some(note) = problems.notes.first() {
+                    show_note = first_note(ui, note);
+                }
+            });
+        });
     });
-    if !runs {
+    if !has_text {
         ui.weak("This step is built in: it has no script to edit.");
         return;
+    }
+    for message in &problems.elsewhere {
+        ui.colored_label(theme::ERROR.color, message);
     }
     let Some(open) = editing.open.as_mut() else {
         return;
@@ -76,59 +90,23 @@ pub(super) fn contents(
     });
 }
 
-/// Shows the `text` of the module `name`, and what is wrong with it.
-fn module(ui: &mut egui::Ui, editor: &mut Editor, model: &Model, name: &str, mut text: &str) {
-    let compiled = model.compiled_modules();
-    let error = compiled.and_then(|compiled| compiled.error(name));
-    let problems = Problems::of(text, error, None, false);
-    let show_note = header(ui, name, &problems, &mut editor.script, |ui| {
-        ui.weak("Read only")
-            .on_hover_text("Its values can be changed on the left, and its text by an agent");
-    });
-    let id = egui::Id::new(("module's text", name));
-    egui::CentralPanel::no_frame().show(ui, |ui| {
-        text_box(ui, id, &mut text, &problems.notes, show_note);
-    });
-}
-
-/// Draws the row above the text, with its `title`, the first of its `problems` and `buttons`. The
-/// problems without a place in the text come below it. Returns whether the first note was clicked,
-/// to go to its place.
-fn header(
-    ui: &mut egui::Ui,
-    title: &str,
-    problems: &Problems,
-    place: &mut ScriptPlace,
-    buttons: impl FnOnce(&mut egui::Ui),
-) -> bool {
-    let mut show_note = false;
-    ui.horizontal(|ui| {
-        ui.strong(title);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // In a browser, there is only one window.
-            if !cfg!(target_family = "wasm") {
-                move_button(ui, place);
-            }
-            buttons(ui);
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                if let Some(note) = problems.notes.first() {
-                    show_note = first_note(ui, note);
-                }
-            });
-        });
-    });
-    for message in &problems.elsewhere {
-        ui.colored_label(theme::ERROR.color, message);
-    }
-    show_note
-}
-
-/// Everything that is wrong with `open`, the script of the step number `index`, from loading it
-/// to running it.
-fn problems(open: &OpenScript, index: usize, editor: &Editor, model: &Model) -> Problems {
-    let compiled = model.scripts.get(&open.handle);
+/// Everything that is wrong with `open`, the text of what is `selected`. For a step, this is from
+/// loading its script to running it.
+fn problems(open: &OpenText, selected: &Selected, editor: &Editor, model: &Model) -> Problems {
+    let text = open.text.as_deref().unwrap_or("");
+    let (script, index) = match (&open.of, selected) {
+        (TextOf::Script(script), Selected::Step(index, _)) => (script, *index),
+        (TextOf::Module(_, name), Selected::Module(..)) => {
+            let compiled = model.compiled_modules();
+            let error = compiled.and_then(|compiled| compiled.error(name));
+            return Problems::of(text, error, None, false);
+        }
+        // Something else was selected in this frame, and its text opens in the next.
+        _ => return Problems::default(),
+    };
+    let compiled = model.scripts.get(script);
     let mut problems = Problems::of(
-        open.text.as_deref().unwrap_or(""),
+        text,
         compiled.and_then(|compiled| compiled.error()),
         model.step_error(index),
         editor
@@ -136,7 +114,7 @@ fn problems(open: &OpenScript, index: usize, editor: &Editor, model: &Model) -> 
             .iter()
             .any(|warning| warning.is_holes_after(index)),
     );
-    let state = model.asset_server.get_load_state(open.handle.id());
+    let state = model.asset_server.get_load_state(script.id());
     if state.is_some_and(|state| state.is_failed()) {
         let message = "The script could not be loaded; see the log.";
         problems.elsewhere.push(message.to_string());
@@ -193,28 +171,14 @@ fn functions_button(ui: &mut egui::Ui, shown: &mut Option<functions::Functions>)
     }
 }
 
-/// Shows the text of the script `open` with `notes`, to edit it: see [`text_box`].
-fn code(ui: &mut egui::Ui, open: &mut OpenScript, notes: &[Note], show_note: bool, now: f64) {
-    let id = script_id(open);
+/// Shows the open text with colours, and each of `notes` next to its line. If `show_note` is
+/// set, scrolls to the first note.
+fn code(ui: &mut egui::Ui, open: &mut OpenText, notes: &[Note], show_note: bool, now: f64) {
+    let id = text_id(open);
     let Some(text) = open.text.as_mut() else {
         ui.weak("Loading…");
         return;
     };
-    if text_box(ui, id, text, notes, show_note) {
-        open.edited_at = Some(now);
-    }
-}
-
-/// Shows `text` with colours, and each of `notes` next to its line. If `show_note` is set, scrolls
-/// to the first note. The text can be edited if it is mutable, as a `String` is. Returns whether it
-/// was.
-fn text_box(
-    ui: &mut egui::Ui,
-    id: egui::Id,
-    text: &mut dyn egui::TextBuffer,
-    notes: &[Note],
-    show_note: bool,
-) -> bool {
     let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
         // If the user typed in this frame, the text may now be shorter than when the notes were
         // placed.
@@ -225,8 +189,8 @@ fn text_box(
         job.wrap.max_width = wrap_width;
         ui.fonts_mut(|fonts| fonts.layout_job(job))
     };
-    let lines = text.as_str().split('\n').count();
-    egui::ScrollArea::vertical()
+    let lines = text.split('\n').count();
+    let changed = egui::ScrollArea::vertical()
         .show(ui, |ui| {
             let numbers = numbers_width(ui, lines);
             let field = egui::TextEdit::multiline(text)
@@ -239,7 +203,6 @@ fn text_box(
                 .min_size(ui.available_size())
                 .layouter(&mut layouter);
             let output = text_field(ui, id, field);
-            let text = text.as_str();
             draw_numbers(ui, &output, text, notes);
             let mut noted_lines = Vec::new();
             for (index, note) in notes.iter().enumerate() {
@@ -258,7 +221,10 @@ fn text_box(
             }
             output.response.changed()
         })
-        .inner
+        .inner;
+    if changed {
+        open.edited_at = Some(now);
+    }
 }
 
 /// The width to leave for the line numbers, for a script with `lines` lines.
@@ -356,11 +322,11 @@ fn draw_note(
     word
 }
 
-/// The ID of the script's text box. It is fixed, and does not depend on the position in the
+/// The ID of the text box. It is fixed, and does not depend on the position in the
 /// panel. The errors above the text box come and go while the user types. If the ID changed with
 /// them, the text box would lose its focus and its cursor.
-fn script_id(open: &OpenScript) -> egui::Id {
-    egui::Id::new(("script", open.handle.id()))
+fn text_id(open: &OpenText) -> egui::Id {
+    egui::Id::new(("text", &open.of))
 }
 
 #[cfg(test)]
@@ -369,7 +335,7 @@ mod tests {
     use crate::ui::editor::notes::Severity;
 
     /// Draws one frame of the script after `events`, with or without an error above it.
-    fn draw(ctx: &egui::Context, open: &mut OpenScript, error: bool, events: Vec<egui::Event>) {
+    fn draw(ctx: &egui::Context, open: &mut OpenText, error: bool, events: Vec<egui::Event>) {
         let input = egui::RawInput {
             events,
             ..default()
@@ -397,8 +363,8 @@ mod tests {
     #[test]
     fn the_script_keeps_its_focus_as_an_error_comes_and_goes() {
         let ctx = egui::Context::default();
-        let mut open = OpenScript::new(Handle::default());
-        open.take_asset_text("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }");
+        let mut open = OpenText::new(TextOf::Script(Handle::default()));
+        open.take_in("fn sdf(p: vec3<f32>, d: f32) -> f32 { return d; }");
         // Click in the script, as a person would before typing.
         let inside = egui::pos2(100.0, 100.0);
         draw(
@@ -412,7 +378,7 @@ mod tests {
         let focused = ctx.memory(|memory| memory.focused());
         assert_eq!(
             focused,
-            Some(script_id(&open)),
+            Some(text_id(&open)),
             "the click focuses the script"
         );
         for error in [true, true, false, false] {
@@ -438,8 +404,8 @@ mod tests {
             span: start..start + 5,
         };
         let ctx = egui::Context::default();
-        let mut open = OpenScript::new(Handle::default());
-        open.take_asset_text(&text);
+        let mut open = OpenText::new(TextOf::Script(Handle::default()));
+        open.take_in(&text);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 200.0));
         let mut time = 0.0;
         let mut on_screen = |show_note: bool| {
@@ -472,8 +438,8 @@ mod tests {
     #[test]
     fn each_line_has_one_number() {
         let ctx = egui::Context::default();
-        let mut open = OpenScript::new(Handle::default());
-        open.take_asset_text(&format!("a\n{}\n\nb\n", "long ".repeat(60)));
+        let mut open = OpenText::new(TextOf::Script(Handle::default()));
+        open.take_in(&format!("a\n{}\n\nb\n", "long ".repeat(60)));
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
