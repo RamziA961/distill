@@ -10,7 +10,7 @@
 //!    on some cylinder or torus, but the model goes on past it as if nothing ended there.
 //! 5. [`tidy`] makes the faces agree with each other. It joins the parts of one face, and turns
 //!    narrow faces around the axis of larger ones.
-//! 6. [`edges`] gives the triangles that lie across an edge to one of the faces there.
+//! 6. [`edges`] makes the borders between the faces follow the edges of the model.
 //!
 //! Until step 6, a sample only has a face if it was proved to lie on it. All of this changes a
 //! [`draft::Draft`], and [`Faces`] is the finished answer.
@@ -29,7 +29,7 @@ mod tests;
 use distill_core::{Distances, TriangleMesh};
 use glam::DVec3;
 
-use crate::{samples::Samples, surface::Surface};
+use crate::{net::Net, samples::Samples, surface::Surface};
 use draft::Draft;
 
 /// Finds the faces of a model. `mesh` says roughly where its surface is and has triangles about as
@@ -45,18 +45,25 @@ use draft::Draft;
 ///
 /// If `surface` cannot give a distance.
 pub async fn recognise<S: Distances>(
-    mesh: &TriangleMesh,
+    mesh: TriangleMesh,
     voxel: f32,
     surface: &mut S,
 ) -> Result<Faces, S::Error> {
-    let samples = Samples::take(mesh, voxel, surface).await?;
+    let samples = Samples::take(Net::new(mesh, voxel), surface).await?;
     let mut draft = Draft::new(&samples);
     draft.search().await;
-    Ok(draft.finish())
+    let (list, of_triangles, unrecognised) = draft.finish();
+    Ok(Faces {
+        net: samples.net,
+        list,
+        of_triangles,
+        unrecognised,
+    })
 }
 
-/// The faces of a model.
+/// The faces of a model, and the mesh that they were found on.
 pub struct Faces {
+    pub(crate) net: Net,
     list: Vec<Face>,
     of_triangles: Vec<Option<u32>>,
     unrecognised: Vec<Place>,

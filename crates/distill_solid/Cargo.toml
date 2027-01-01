@@ -4,11 +4,12 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Finds the flat and round faces of a model, as CAD programs need them"
+description = "Turns a model into a solid with true faces, as CAD programs need it"
 
 [dependencies]
 distill_core = { path = "../distill_core" }
 futures-lite = "2"
 glam = { workspace = true }
 rustc-hash = { workspace = true }
+thiserror = { workspace = true }
 nalgebra = { version = "0.35", default-features = false, features = ["std"] }

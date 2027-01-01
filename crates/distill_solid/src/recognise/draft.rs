@@ -1,7 +1,5 @@
 //! The faces while they are being found.
 
-use std::collections::VecDeque;
-
 use super::Face;
 use crate::{
     samples::Samples,
@@ -51,7 +49,7 @@ impl<'a> Draft<'a> {
     /// The same surface with round numbers, if it fits `samples` as well.
     pub fn tidied(&self, surface: Surface, samples: &[u32]) -> Surface {
         let points = self.samples.patch(samples).points;
-        surface.tidied(&points, self.samples.voxel, self.samples.precision)
+        surface.tidied(&points, self.samples.net.voxel, self.samples.precision)
     }
 
     /// The samples of each face.
@@ -77,29 +75,4 @@ impl<'a> Draft<'a> {
         let mut keep = keep.iter();
         self.list.retain(|_| *keep.next().expect("one for each"));
     }
-}
-
-/// Groups of samples that are next to each other and have the same face in `of`, or none.
-pub(super) fn connected(samples: &Samples, of: &[Option<u32>]) -> Vec<Vec<u32>> {
-    let mut seen = vec![false; of.len()];
-    let mut groups = Vec::new();
-    for start in 0..of.len() as u32 {
-        if std::mem::replace(&mut seen[start as usize], true) {
-            continue;
-        }
-        let mut group = Vec::new();
-        let mut queue = VecDeque::from([start]);
-        while let Some(sample) = queue.pop_front() {
-            group.push(sample);
-            for next in samples.next_to(sample) {
-                if of[next as usize] == of[start as usize]
-                    && !std::mem::replace(&mut seen[next as usize], true)
-                {
-                    queue.push_back(next);
-                }
-            }
-        }
-        groups.push(group);
-    }
-    groups
 }

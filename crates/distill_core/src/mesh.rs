@@ -6,6 +6,7 @@ use glam::Vec3;
 use rustc_hash::FxHashMap;
 
 use crate::geometry::Triangle;
+use crate::geometry::volume_inside;
 
 mod check;
 mod crossings;
@@ -147,9 +148,7 @@ impl TriangleMesh {
 
     /// The volume that a closed mesh encloses. It is positive when the triangles face outward.
     pub fn signed_volume(&self) -> f32 {
-        // A large mesh has millions of tiny volumes to add, which an `f32` would round away.
-        let volumes = (self.iter_triangles()).map(|t| f64::from(t.a.dot(t.b.cross(t.c)) / 6.0));
-        volumes.sum::<f64>() as f32
+        volume_inside(self.iter_triangles()) as f32
     }
 
     /// The mesh, made `factor` times as large about the origin.

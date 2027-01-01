@@ -1,7 +1,8 @@
 //! The kinds of surface that a face can lie on.
 //!
-//! Each kind has a module, which says how far a point is from it, and how to fit it to points. The
-//! rest of the crate only uses [`Surface`] and [`Kind`], and never the numbers of one kind.
+//! Each kind has a module, which says how far a point is from it, and how to fit it to points. Finding
+//! and joining faces only needs [`Surface`] and [`Kind`]. The numbers of one kind matter only where
+//! the kinds differ, such as in a file.
 
 mod axis;
 mod cone;
@@ -69,6 +70,11 @@ impl Surface {
     pub fn distance(&self, point: DVec3) -> f64 {
         use crate::fit::Adjustable;
         each_kind!(self, kind => kind.distance(point))
+    }
+
+    /// The point of the surface that is nearest to `point`.
+    pub fn nearest(&self, point: DVec3) -> DVec3 {
+        point - self.distance(point) * self.normal(point)
     }
 
     /// The direction in which [`distance`](Self::distance) grows at `point`. Its length is 1.
@@ -228,7 +234,7 @@ fn round(number: f64, to: f64) -> f64 {
 }
 
 /// `direction`, or the axis of the model that it nearly points along.
-fn straight(direction: DVec3) -> DVec3 {
+pub(crate) fn straight(direction: DVec3) -> DVec3 {
     /// The most that it may differ from the axis, as the sine of the angle between them.
     const NEARLY: f64 = 3e-3;
     (DVec3::AXES.into_iter())
