@@ -8,57 +8,8 @@ use glam::Vec3;
 use crate::{
     geometry::{Aabb, Triangle},
     parallel,
+    tree::{GpuBvhNode, Tree},
 };
-
-/// The value of [`GpuBvhNode::right`] that marks a leaf.
-pub const LEAF: u32 = u32::MAX;
-
-/// One box of a [`Bvh`], as the GPU reads it.
-///
-/// A box either has two smaller boxes in it, or it is a leaf, which has triangles. In a leaf,
-/// `count` is how many there are, and `left` is the index of the first in [`Bvh::triangles`]. In
-/// the others, `count` is 0, and `left` and `right` are the indices of the smaller boxes.
-// This has the same layout as `BvhNode` in distill_script's `common_types.wesl`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub struct GpuBvhNode {
-    min: [f32; 3],
-    _pad0: u32,
-    max: [f32; 3],
-    _pad1: u32,
-    /// In a leaf, the index of its first triangle. Otherwise, the index of a smaller box.
-    pub left: u32,
-    /// The index of the other smaller box, if this is not a leaf.
-    pub right: u32,
-    /// How many triangles are in the leaf, or 0 if this is not one.
-    pub count: u32,
-    _pad2: u32,
-}
-
-impl GpuBvhNode {
-    fn new(bounds: Aabb, left: u32, right: u32, count: u32) -> Self {
-        Self {
-            min: bounds.min.to_array(),
-            _pad0: 0,
-            max: bounds.max.to_array(),
-            _pad1: 0,
-            left,
-            right,
-            count,
-            _pad2: 0,
-        }
-    }
-
-    /// The box itself.
-    pub fn bounds(&self) -> Aabb {
-        Aabb::new(Vec3::from(self.min), Vec3::from(self.max))
-    }
-
-    /// Whether the box has triangles in it, and not two smaller boxes.
-    pub fn is_leaf(&self) -> bool {
-        self.count > 0
-    }
-}
 
 /// A triangle, as the GPU reads it.
 // This has the same layout as `Triangle` in distill_script's `common_types.wesl`.
@@ -199,9 +150,8 @@ pub struct Bvh {
 }
 
 impl Bvh {
-    /// Builds a BVH. Each node is split at the median triangle centroid, along the longest axis
-    /// of the centroids' bounds, until it holds at most `leaf_size` triangles. A `leaf_size` of
-    /// 0 is treated as 1.
+    /// Builds a BVH, in which the smallest boxes have at most `leaf_size` triangles. A `leaf_size`
+    /// of 0 is treated as 1.
     pub fn build(triangles: &[Triangle], leaf_size: usize) -> Result<Self, BvhError> {
         if triangles.is_empty() {
             return Err(BvhError::NoTriangles);
@@ -210,26 +160,18 @@ impl Bvh {
             return Err(BvhError::NonFiniteVertex { triangle });
         }
 
-        let leaf_size = leaf_size.max(1);
-        let centroids: Vec<Vec3> = triangles.iter().map(Triangle::centroid).collect();
-        let mut order: Vec<u32> = (0..triangles.len() as u32).collect();
-        let mut nodes = Vec::with_capacity(2 * triangles.len().div_ceil(leaf_size));
-        let mut dipoles = Vec::with_capacity(nodes.capacity());
-
         // Finding the boundary means going over every edge, which takes about half as long as
         // the build, so the two run side by side.
-        let mut builder = Builder {
-            triangles,
-            centroids: &centroids,
-            leaf_size,
-            nodes: &mut nodes,
-            dipoles: &mut dipoles,
-        };
-        let (_, unmatched) = parallel::both(
-            || builder.node(&mut order, 0),
+        let ((tree, dipoles), unmatched) = parallel::both(
+            || {
+                let tree = Tree::around(triangles, leaf_size);
+                let dipoles = dipoles(triangles, &tree);
+                (tree, dipoles)
+            },
             || unmatched_edges(triangles),
         );
 
+        let Tree { nodes, order } = tree;
         let boundary = boundary(triangles, &order, unmatched);
         let triangles = order.iter().map(|&i| triangles[i as usize]).collect();
         Ok(Self {
@@ -298,8 +240,7 @@ impl Bvh {
             }
 
             if node.is_leaf() {
-                let first = node.left as usize;
-                for triangle in &self.triangles[first..first + node.count as usize] {
+                for triangle in &self.triangles[node.triangles()] {
                     best = best.min(triangle.distance_to(p));
                 }
             } else {
@@ -340,8 +281,7 @@ impl Bvh {
             if distance > WINDING_FAR_FIELD * dipole.radius() {
                 solid_angle += to_center.dot(dipole.area_normal()) / distance.powi(3);
             } else if node.is_leaf() {
-                let first = node.left as usize;
-                for triangle in &self.triangles[first..first + node.count as usize] {
+                for triangle in &self.triangles[node.triangles()] {
                     solid_angle += triangle.solid_angle(p);
                 }
             } else {
@@ -353,71 +293,21 @@ impl Bvh {
     }
 }
 
-struct Builder<'a> {
-    triangles: &'a [Triangle],
-    centroids: &'a [Vec3],
-    leaf_size: usize,
-    nodes: &'a mut Vec<GpuBvhNode>,
-    dipoles: &'a mut Vec<GpuDipole>,
-}
-
-impl Builder<'_> {
-    /// Builds the node for `order` and returns the node's index. `order` holds the indices of
-    /// the node's triangles, which start at position `first` in the final triangle order.
-    fn node(&mut self, order: &mut [u32], first: usize) -> u32 {
-        let bounds = order.iter().fold(Aabb::EMPTY, |b, &i| {
-            b.union(self.triangles[i as usize].bounds())
-        });
-
-        let index = self.nodes.len();
-        if order.len() <= self.leaf_size {
-            self.nodes.push(GpuBvhNode::new(
-                bounds,
-                first as u32,
-                LEAF,
-                order.len() as u32,
-            ));
-            let triangles: Vec<Triangle> =
-                order.iter().map(|&i| self.triangles[i as usize]).collect();
-            self.dipoles
-                .push(GpuDipole::of_triangles(&triangles, bounds));
-            return index as u32;
-        }
-        // Reserve this node's slot first, so that its children come after it.
-        self.nodes.push(GpuBvhNode::new(bounds, 0, 0, 0));
-        self.dipoles.push(GpuDipole::zeroed());
-
-        let centroid_bounds = order
-            .iter()
-            .fold(Aabb::EMPTY, |b, &i| b.grow(self.centroids[i as usize]));
-        let axis = longest_axis(centroid_bounds.extent());
-
-        let mid = order.len() / 2;
-        order.select_nth_unstable_by(mid, |&a, &b| {
-            self.centroids[a as usize][axis].total_cmp(&self.centroids[b as usize][axis])
-        });
-        let (left_order, right_order) = order.split_at_mut(mid);
-
-        let left = self.node(left_order, first);
-        let right = self.node(right_order, first + mid);
-        self.nodes[index] = GpuBvhNode::new(bounds, left, right, 0);
-        self.dipoles[index] = GpuDipole::merge(
-            &self.dipoles[left as usize],
-            &self.dipoles[right as usize],
-            bounds,
-        );
-        index as u32
+/// The dipole of each node of `tree`, which is around `triangles`.
+fn dipoles(triangles: &[Triangle], tree: &Tree) -> Vec<GpuDipole> {
+    let mut dipoles = vec![GpuDipole::zeroed(); tree.nodes.len()];
+    // A node comes before the two in it, so this goes from the last one to the first.
+    for (index, node) in tree.nodes.iter().enumerate().rev() {
+        dipoles[index] = if node.is_leaf() {
+            let order = tree.triangles_in(node).iter();
+            let triangles: Vec<_> = order.map(|&i| triangles[i as usize]).collect();
+            GpuDipole::of_triangles(&triangles, node.bounds())
+        } else {
+            let [left, right] = [node.left, node.right].map(|child| &dipoles[child as usize]);
+            GpuDipole::merge(left, right, node.bounds())
+        };
     }
-}
-
-fn longest_axis(extent: Vec3) -> usize {
-    if extent.x >= extent.y && extent.x >= extent.z {
-        0
-    } else if extent.y >= extent.z {
-        1
-    } else {
-        2
-    }
+    dipoles
 }
 
 /// The most pieces that [`Bvh::boundary`] is cut into. The limit keeps it cheap to bound how
@@ -533,42 +423,11 @@ fn boundary(triangles: &[Triangle], order: &[u32], unmatched: Vec<(u32, i32)>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::random::scattered;
 
     /// Small triangles in a row along +x, given out of order: triangle `k` of the input sits at
     /// x = (k * 37) % n. 37 is coprime with the counts used, so every slot is filled exactly
     /// once.
-    fn shuffled_row(n: usize) -> Vec<Triangle> {
-        (0..n)
-            .map(|k| {
-                let x = ((k * 37) % n) as f32;
-                Triangle::new(
-                    Vec3::new(x, 0.0, 0.0),
-                    Vec3::new(x + 0.5, 0.0, 0.0),
-                    Vec3::new(x, 0.5, 0.0),
-                )
-            })
-            .collect()
-    }
-
-    /// Triangles scattered in a 10-unit cube, the same ones on every run.
-    fn scattered(n: usize) -> Vec<Triangle> {
-        let mut state = 0x2545_f491_u32;
-        let mut next = move || {
-            state ^= state << 13;
-            state ^= state >> 17;
-            state ^= state << 5;
-            state as f32 / u32::MAX as f32 * 10.0
-        };
-        (0..n)
-            .map(|_| {
-                let a = Vec3::new(next(), next(), next());
-                let b = a + Vec3::new(next(), next(), next()) * 0.1;
-                let c = a + Vec3::new(next(), next(), next()) * 0.1;
-                Triangle::new(a, b, c)
-            })
-            .collect()
-    }
-
     /// The cube [-half, half]^3, wound outward.
     fn cube(half: f32) -> Vec<Triangle> {
         let corner = |i: u32| {
@@ -641,10 +500,6 @@ mod tests {
         triangles.iter().map(|t| t.solid_angle(p)).sum::<f32>() / (4.0 * std::f32::consts::PI)
     }
 
-    fn leaves(bvh: &Bvh) -> impl Iterator<Item = &GpuBvhNode> {
-        bvh.nodes().iter().filter(|n| n.is_leaf())
-    }
-
     #[test]
     fn gpu_layouts_match_wgsl() {
         assert_eq!(size_of::<GpuBvhNode>(), 48);
@@ -659,76 +514,11 @@ mod tests {
 
     #[test]
     fn non_finite_vertex_is_an_error() {
-        let mut triangles = shuffled_row(8);
+        let mut triangles = scattered(8);
         triangles[5].b.y = f32::NAN;
         assert_eq!(
             Bvh::build(&triangles, 4).unwrap_err(),
             BvhError::NonFiniteVertex { triangle: 5 }
-        );
-    }
-
-    #[test]
-    fn single_triangle_is_one_leaf() {
-        let triangles = shuffled_row(1);
-        let bvh = Bvh::build(&triangles, 4).unwrap();
-        assert_eq!(bvh.nodes().len(), 1);
-        let root = bvh.nodes()[0];
-        assert!(root.is_leaf());
-        assert_eq!((root.left, root.right, root.count), (0, LEAF, 1));
-    }
-
-    #[test]
-    fn leaves_partition_the_triangles() {
-        let triangles = scattered(1000);
-        let bvh = Bvh::build(&triangles, 4).unwrap();
-
-        let mut ranges: Vec<(u32, u32)> = leaves(&bvh).map(|n| (n.left, n.count)).collect();
-        ranges.sort();
-        let mut next = 0;
-        for (first, count) in ranges {
-            assert_eq!(first, next, "leaf ranges must be contiguous and disjoint");
-            assert!((1..=4).contains(&count));
-            next += count;
-        }
-        assert_eq!(next as usize, triangles.len());
-
-        // The output is a permutation of the input.
-        let key = |t: &Triangle| t.centroid().to_array().map(f32::to_bits);
-        let mut input: Vec<_> = triangles.iter().map(key).collect();
-        let mut output: Vec<_> = bvh.triangles().iter().map(key).collect();
-        input.sort();
-        output.sort();
-        assert_eq!(input, output);
-    }
-
-    #[test]
-    fn node_bounds_contain_their_contents() {
-        let bvh = Bvh::build(&scattered(500), 3).unwrap();
-        for node in bvh.nodes() {
-            let bounds = node.bounds();
-            if node.is_leaf() {
-                let first = node.left as usize;
-                for t in &bvh.triangles()[first..first + node.count as usize] {
-                    assert!(bounds.contains(&t.bounds()));
-                }
-            } else {
-                assert!(bounds.contains(&bvh.nodes()[node.left as usize].bounds()));
-                assert!(bounds.contains(&bvh.nodes()[node.right as usize].bounds()));
-            }
-        }
-    }
-
-    #[test]
-    fn split_is_spatial_not_input_order() {
-        // The input order is shuffled, so splitting by input position would give children that
-        // overlap along x. Splitting by position in space gives separate halves.
-        let bvh = Bvh::build(&shuffled_row(64), 4).unwrap();
-        let root = bvh.nodes()[0];
-        let left = bvh.nodes()[root.left as usize].bounds();
-        let right = bvh.nodes()[root.right as usize].bounds();
-        assert!(
-            left.max.x < right.min.x,
-            "children overlap: {left:?} {right:?}"
         );
     }
 

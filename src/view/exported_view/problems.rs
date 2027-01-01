@@ -15,6 +15,8 @@ pub enum Kind {
     Crowded,
     /// An edge at which one triangle faces inwards.
     Turned,
+    /// Two triangles that cut through each other.
+    Crossing,
     /// Two triangles that lie on each other.
     Fold,
     /// A triangle that is hardly more than a line.
@@ -28,6 +30,7 @@ impl Kind {
             Self::Hole => [1.0, 0.05, 0.05],
             Self::Crowded => [1.0, 0.05, 0.8],
             Self::Turned => [0.05, 0.35, 1.0],
+            Self::Crossing => [1.0, 0.9, 0.05],
             Self::Fold => [1.0, 0.5, 0.0],
             Self::Sliver => [0.1, 0.8, 0.5],
         }
@@ -80,13 +83,15 @@ pub fn find(mesh: &TriangleMesh, check: &MeshCheck) -> HashMap<Kind, Vec<Problem
         // The two of a fold face opposite ways, and the larger one is more likely to be right.
         Problem::new(corners, triangles.iter().map(|t| t.area_normal()).sum())
     };
+    let of_pairs = |pairs: &[[u32; 2]]| pairs.iter().map(|two| of_triangles(two)).collect();
     Kind::iter()
         .map(|kind| {
             let mut problems: Vec<Problem> = match kind {
                 Kind::Hole => of_edges(&check.open_edges),
                 Kind::Crowded => of_edges(&check.crowded_edges),
                 Kind::Turned => of_edges(&check.turned_edges),
-                Kind::Fold => check.folds.iter().map(|two| of_triangles(two)).collect(),
+                Kind::Crossing => of_pairs(&check.crossings),
+                Kind::Fold => of_pairs(&check.folds),
                 Kind::Sliver => check
                     .slivers
                     .iter()

@@ -185,7 +185,7 @@ fn empty(topology: PrimitiveTopology) -> Mesh {
 fn corners_of(kind: Kind, problems: &[Problem]) -> Mesh {
     let topology = match kind {
         Kind::Hole | Kind::Crowded | Kind::Turned => PrimitiveTopology::LineList,
-        Kind::Fold | Kind::Sliver => PrimitiveTopology::TriangleList,
+        Kind::Crossing | Kind::Fold | Kind::Sliver => PrimitiveTopology::TriangleList,
     };
     let corners = problems.iter().flat_map(|problem| &problem.corners);
     let corners: Vec<Vec3> = corners.copied().collect();

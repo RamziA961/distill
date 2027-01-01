@@ -463,6 +463,7 @@ mod tests {
     use glam::{Vec2, Vec3};
 
     use super::*;
+    use crate::random::Random;
     use crate::{geometry::Aabb, surface_nets};
 
     /// A grid whose sides are not a whole number of cells, so that the last cells are partial.
@@ -503,16 +504,8 @@ mod tests {
     fn points(grid: &SdfGrid, count: usize) -> Vec<Vec3> {
         let bounds = grid.bounds();
         let (min, size) = (bounds.min - 0.2, bounds.extent() + 0.4);
-        let mut state = 0x9e37_79b9_u32;
-        let mut next = move || {
-            state ^= state << 13;
-            state ^= state >> 17;
-            state ^= state << 5;
-            state as f32 / u32::MAX as f32
-        };
-        (0..count)
-            .map(|_| min + size * Vec3::new(next(), next(), next()))
-            .collect()
+        let mut random = Random(0x9e37_79b9);
+        (0..count).map(|_| min + size * random.point()).collect()
     }
 
     /// Checks that `sparse` gives the same answers as `dense`. In the band, the values must be

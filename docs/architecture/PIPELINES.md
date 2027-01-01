@@ -193,8 +193,9 @@ not work for every object yet. These decisions shape it:
   them there. Only where the box cuts a model off is the mesh open.
 - **Exact vertices matter more than perfect triangles.** Along a sharp edge, several
   vertices lie in one line, and a few of the thin triangles between them fold back on their
-  neighbours. Choosing how each quad is cut avoids most of these. Moving the vertices would
-  avoid more, but would take them off the surface.
+  neighbours, or cut through others nearby. A CAD program can refuse a mesh with triangles
+  that cut through each other. Choosing how each quad is cut avoids most of these. Moving
+  the vertices would avoid more, but would take them off the surface.
 - **Imported meshes and built-in steps are refused.** They only exist on a grid, so there is
   nothing to ask for the distance between its voxels. The error names the step.
 - **It works on another thread, from its own copy of the scripts.** The window stays usable.

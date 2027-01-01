@@ -92,12 +92,15 @@ mod mesh;
 mod model_unit;
 pub mod object;
 pub mod parallel;
+#[cfg(test)]
+mod random;
 mod shape;
 mod sparse;
 mod surface_nets;
+mod tree;
 mod work_box;
 
-pub use bvh::{Bvh, BvhError, GpuBoundary, GpuBvhNode, GpuDipole, GpuTriangle};
+pub use bvh::{Bvh, BvhError, GpuBoundary, GpuDipole, GpuTriangle};
 pub use field::{Field, Hit, Hits};
 pub use geometry::{Aabb, Triangle};
 pub use grid::{GridError, MAX_AXIS_VOXELS, SdfGrid};
@@ -106,4 +109,5 @@ pub use model_unit::{LengthUnit, ModelUnit, ModelUnitError};
 pub use shape::{Level, Piece, Section, Shape};
 pub use sparse::{BAND_VOXELS, BRICK, SparseField};
 pub use surface_nets::{Distances, exact_mesh, surface_nets};
+pub use tree::GpuBvhNode;
 pub use work_box::{WorkBox, WorkBoxError};

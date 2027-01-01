@@ -22,7 +22,7 @@ fn the_problems_of_a_mesh_are_counted() {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "{\"solid\":false,\"triangles\":3,\"parts\":1,\"open_edges\":3,\"crowded_edges\":0,\
-         \"turned_edges\":0,\"folds\":0,\"slivers\":0}\n"
+         \"turned_edges\":0,\"crossings\":0,\"folds\":0,\"slivers\":0}\n"
     );
 }
 

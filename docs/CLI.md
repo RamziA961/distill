@@ -157,19 +157,20 @@ JSON. The mesh can come from any program. The command needs neither a window nor
 
 ```sh
 $ distill mesh check out/cow.stl
-{"solid":true,"triangles":2391900,"parts":1,"open_edges":0,"crowded_edges":0,"turned_edges":0,"folds":0,"slivers":259}
+{"solid":true,"triangles":2391900,"parts":1,"open_edges":0,"crowded_edges":0,"turned_edges":0,"crossings":0,"folds":0,"slivers":259}
 ```
 
 The answer has these fields:
 
 | Field | Holds |
 | --- | --- |
-| `solid` | Whether it is clear everywhere what is inside the solid. This is so if the next three kinds of edges are all 0. |
+| `solid` | Whether it is clear everywhere what is inside the solid. This is so if `open_edges`, `crowded_edges`, `turned_edges` and `crossings` are all 0. |
 | `triangles` | How many triangles the mesh has. |
 | `parts` | How many separate parts the mesh has. Several are not a problem in themselves. |
 | `open_edges` | Edges with only one triangle, which are those around holes. |
 | `crowded_edges` | Edges with more than two triangles. |
 | `turned_edges` | Edges between two triangles of which one faces inwards. |
+| `crossings` | Pairs of triangles that cut through each other. CAD programs can refuse a mesh that has any. A cut that goes exactly through the corners of triangles can be missed. |
 | `folds` | Places where the surface goes back over itself, like paper with a crease. Most are too small to see. A CAD program may refuse them. |
 | `slivers` | Triangles that are at least 100 times as long as they are high. They are harmless in most programs. |
 
