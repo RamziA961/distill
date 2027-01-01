@@ -10,13 +10,13 @@ keep it true, others bend it:
   `op_difference`, which are exact inside the solid, where `shell` reads; `op_union`, exact
   outside, though inside, where two parts meet, a later wall comes out a little thick;
   `rotate`, `onto`, `mirror`, unless the solid is cut off at its plane or just past it, a
-  small offset.
+  small offset; the round `op_*`, where the surfaces meet at right angles.
 - **Bend it**: displacement (noise, patterns, ripples), `twist`, `bend`, the smooth `op_*`
-  and a ready-made shape's `blend` near their seams, `ellipsoid`, `blur`. After these the
-  field is steeper or shallower than a distance, so a later `shell` gives uneven walls and a
-  later offset uneven growth. `status` gives the result's `steepness`: 1 for a true
-  distance, more for a steeper field. A scale written as `sdf(p / s)` without multiplying
-  back by `s` is the usual mistake.
+  and a ready-made shape's `blend` near their seams, the round `op_*` at other angles,
+  `ellipsoid`, `blur`. After these the field is steeper or shallower than a distance, so a
+  later `shell` gives uneven walls and a later offset uneven growth. `status` gives the
+  result's `steepness`: 1 for a true distance, more for a steeper field. A scale written as
+  `sdf(p / s)` without multiplying back by `s` is the usual mistake.
 
 To make them true again, add a built-in step after the one that bent them and before the
 shell or offset: `add_step` with `built_in: "true_distances"` and no script. It measures the

@@ -348,6 +348,53 @@ fn check(script: &str, tolerance: f32, expected: impl Fn(Vec3) -> f32) {
     assert_field(&grid, &values, tolerance, |_, p| Some(expected(p)));
 }
 
+/// How far `(x, y)` is from the surface of a solid with an inward corner. The solid is where x or y
+/// is below 0, and the corner is filled up to a circle of this `radius` that touches both sides.
+fn filled_corner(x: f32, y: f32, radius: f32) -> f32 {
+    let past_the_circle = x > radius || y > radius;
+    if past_the_circle {
+        return x.min(y);
+    }
+    radius - Vec2::new(x - radius, y - radius).length()
+}
+
+/// The surfaces meet at right angles here: a floor and a wall, and a floor and a round post.
+#[test]
+fn a_round_fillet_has_its_radius() {
+    for radius in [0.0, 0.1, 0.4] {
+        let between = |wall: &str| {
+            format!(
+                "import distill::sdf::op_round_union;
+                 fn sdf(p: vec3<f32>, d: f32) -> f32 {{
+                     return op_round_union(p.y + 0.3, {wall}, {radius:?});
+                 }}"
+            )
+        };
+        check(&between("p.x + 0.2"), 1e-5, |p| {
+            filled_corner(p.y + 0.3, p.x + 0.2, radius)
+        });
+        check(&between("length(p.xz) - 0.3"), 1e-5, |p| {
+            filled_corner(p.y + 0.3, Vec2::new(p.x, p.z).length() - 0.3, radius)
+        });
+    }
+}
+
+/// An edge that is rounded off is a filled corner turned inside out.
+#[test]
+fn a_rounded_edge_has_its_radius() {
+    let rounded = |call: &str| {
+        format!(
+            "import distill::sdf::{{op_round_intersection, op_round_difference}};
+             fn sdf(p: vec3<f32>, d: f32) -> f32 {{ return {call}; }}"
+        )
+    };
+    let edge = |p: Vec3| -filled_corner(0.3 - p.y, 0.2 - p.x, 0.25);
+    let kept = rounded("op_round_intersection(p.y - 0.3, p.x - 0.2, 0.25)");
+    check(&kept, 1e-5, edge);
+    let cut = rounded("op_round_difference(p.y - 0.3, 0.2 - p.x, 0.25)");
+    check(&cut, 1e-5, edge);
+}
+
 /// An L shape, with an inward corner: a square with a quarter cut away.
 #[test]
 fn a_polygon_is_the_distance_to_its_sides() {

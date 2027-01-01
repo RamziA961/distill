@@ -11,7 +11,8 @@ is then no source to measure and nothing to correct a guess, so decide more befo
   takes more memory.
 - **Build large to small**: the body, then what is joined to it, then trim and small detail.
   Each step is a ready-made shape, or a script that returns `op_union(d, shape)`. Use the
-  shape's `blend`, or `op_smooth_union`, where the parts should look grown together.
+  shape's `blend`, or `op_smooth_union`, where the parts should look grown together, and
+  `op_round_union` where a fillet has to have a given radius.
 - **Steps do not share values.** A part placed by the body's width has a copy of that width
   of its own, and stays where it was when the body's is changed. So:
   - Follow the incoming shape where you can, as such a part needs no copy: a belt, band or
