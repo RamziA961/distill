@@ -40,10 +40,6 @@ use snapshot::SlicesIn;
 use stop::Stop;
 use units::MeshUnits;
 
-/// Whether meshes with sharp edges are offered. They do not work for every object yet, so only
-/// developer builds have them.
-pub const OFFERS_SHARP_EDGES: bool = cfg!(feature = "distill-dev");
-
 /// The names for the files of an export. This is `name` if given, or else the name of the open
 /// object. It must be a file name, and not a path. If there are several SDFs, all after the
 /// first get a number.
@@ -89,7 +85,8 @@ pub enum ExportKind {
     Mesh {
         format: MeshFormat,
         /// Whether to keep its edges sharp, by making it from the scripts themselves instead of the
-        /// voxels. Not every object allows this: see [`OFFERS_SHARP_EDGES`].
+        /// voxels. This does not work for imported meshes or with built-in steps, which only exist as
+        /// voxels.
         sharp_edges: bool,
     },
     /// An image for each layer of the grid.
@@ -197,11 +194,6 @@ fn copy_fields(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) -> Result<Copies, UserError> {
-    if sharp_edges && !OFFERS_SHARP_EDGES {
-        return Err(UserError::new(
-            "This build of distill cannot make meshes with sharp edges.",
-        ));
-    }
     let mut fields = Vec::new();
     let mut problems = Vec::new();
     for (entity, sdf, source, pipeline) in sdfs.iter() {

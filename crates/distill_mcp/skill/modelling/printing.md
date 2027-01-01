@@ -32,6 +32,13 @@ Export an STL for printing, and a glTF for a game or other 3D software: it keeps
 everywhere. An OBJ cannot say its unit. The answer to an export has `about_size`, which says
 what happened to the size. Pass it on to the user.
 
+**The standard mesh suits most prints.** It rounds edges off by about half a voxel, which a
+print hardly shows. Export with `sharp_edges` for parts that must fit together exactly. It
+does not work for an imported mesh or with built-in steps, as those only exist as voxels. A
+mesh with sharp edges nearly always has some `crossings`, tiny places where triangles cut
+through each other, so the answer says that it is not `solid`. Tell the user that a slicer
+may have to repair it, and that the standard mesh is there if it cannot.
+
 How thin a wall can be, how wide a hole must be and how much room parts need between them
 depend on the printer and the material. Take them from the user where they give them.
 Otherwise choose, keep each as a parameter, and say what you chose. A wall also needs about

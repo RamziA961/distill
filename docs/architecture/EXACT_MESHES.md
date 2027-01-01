@@ -5,8 +5,8 @@ This page explains how an export makes a mesh with sharp edges. It is part of th
 
 The usual mesh is made from the result's voxels, which rounds off every edge by about half a
 voxel. An export can also keep them sharp, by asking the scripts themselves for the distance
-at any point, which makes an exact mesh. Only developer builds offer this, because it does
-not work for every object yet.
+at any point, which makes an exact mesh. The usual mesh stays the default, because it is
+quicker, works for every object, and hardly ever has triangles that cut through each other.
 
 ```mermaid
 flowchart LR
@@ -65,8 +65,9 @@ flowchart LR
 - **Exact vertices matter more than perfect triangles.** Along a sharp edge, several
   vertices lie in one line, and a few of the thin triangles between them fold back on their
   neighbours, or cut through others nearby. A CAD program can refuse a mesh with triangles
-  that cut through each other. Choosing how each quad is cut avoids most of these. Moving
-  the vertices would avoid more, but would take them off the surface.
+  that cut through each other. Choosing how each quad is cut avoids most of these, but
+  nearly every exact mesh has some left, and the export then warns about them. Moving the
+  vertices would avoid more, but would take them off the surface.
 
 ## Time
 

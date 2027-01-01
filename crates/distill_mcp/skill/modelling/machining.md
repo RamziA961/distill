@@ -1,8 +1,9 @@
 # Modelling for machining
 
-For a part that the user has said is to be machined: cut out of a solid block by a turning
-cutter, on a mill, or turned on a lathe. Use what they say of the material, the machine and
-the shop. Where they say nothing, choose, and say what you assumed, rather than ask.
+For a part that the user has said is to be machined, on a CNC machine or by hand: cut out of
+a solid block by a turning cutter, on a mill, or turned on a lathe. Use what they say of the
+material, the machine and the shop. Where they say nothing, choose, and say what you
+assumed, rather than ask.
 
 ## Say first what the part can be made from
 
@@ -79,9 +80,12 @@ Put the sizes that several steps use in a module: see distill://skill/modelling/
 **For parts that fit together**, keep the gap as a parameter and say what you chose. How
 exact the fit becomes is up to the shop, so name the sizes that matter.
 
-The standard mesh follows the grid: its edges are rounded by about half a voxel, and details
-under two voxels are lost. Compare the `voxel_size` with the sizes that matter, and tell the
-user if it is too coarse for them.
+**Export with `sharp_edges`.** The standard mesh rounds every edge off by about half a
+voxel. With `sharp_edges`, edges stay sharp, and faces lie where the scripts put them. It
+does not work for an imported mesh or with built-in steps, as those only exist as voxels, so
+make the part from nothing and leave built-in steps out. Details under two voxels are lost
+either way: compare the `voxel_size` with the sizes that matter, and tell the user if it is
+too coarse for them.
 
 ## Check it
 
@@ -94,5 +98,9 @@ user if it is too coarse for them.
   about 1.4 times as far.
 - **Thin walls**: `view` with `mode: thin_walls`, and `thin_wall` set to the thinnest that
   the material allows.
+- **The mesh**: the answer to an export counts what is wrong with it. With `sharp_edges`
+  there are nearly always some `crossings`, where triangles cut through each other in tiny
+  places along the edges. A CAD program may refuse the file for that, so tell the user, and
+  offer the standard mesh, which rarely has any, as a second file.
 - **The look from the cutter's side**: `render` from each direction of cutting. All that is
   to be cut should show in one of them.

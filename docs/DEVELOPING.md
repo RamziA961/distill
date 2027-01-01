@@ -191,7 +191,7 @@ GitHub lists each time the website was published under the environment `distill-
 
 | Cargo feature | Default | Effect |
 | --- | --- | --- |
-| `distill-dev` | Yes | Shows a wireframe of the grid's box, reloads files that change outside the app, shows [the mesh that an export writes](architecture/PREVIEW.md#modes) and what is wrong with it, and offers [meshes with sharp edges](architecture/EXACT_MESHES.md) in the Export panel, with `distill export --sharp-edges` and to agents |
+| `distill-dev` | Yes | Shows a wireframe of the grid's box, reloads files that change outside the app, and shows [the mesh that an export writes](architecture/PREVIEW.md#modes) and what is wrong with it |
 | `trace` | No | Adds Bevy's tracing spans for profiling, for example with Tracy |
 | `gpu-tests` | No | Builds the tests that need a GPU |
 | `local`, of `distill_mcp` | Yes | Keeps the MCP server's tasks in its own memory, which only suits a server on the user's computer. Without it, the server offers no tasks |

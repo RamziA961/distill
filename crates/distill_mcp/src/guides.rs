@@ -81,8 +81,9 @@ const OTHERS: [Guide; 12] = [
     guide!(
         "modelling/machining",
         "Modelling for machining",
-        "Only when the user has said that it is to be milled, drilled or turned: what a cutter can \
-         reach, round inside corners, holes, and what a machine shop needs besides the mesh.",
+        "Only when the user has said that it is to be milled, drilled or turned, such as on a CNC \
+         machine: what a cutter can reach, round inside corners, holes, and what a machine shop \
+         needs besides the mesh.",
     ),
     guide!(
         "modelling/troubleshooting",

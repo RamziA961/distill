@@ -106,13 +106,12 @@ pub enum Command {
         #[serde(default)]
         format: Option<MeshFormat>,
         /// Keeps the edges sharp, which the standard mesh rounds off by about half a voxel. Use it
-        /// for parts that have to fit. It only works for an object that starts without a mesh, and
-        /// whose steps are all scripts. If one is not, the answer says which. It takes a few
-        /// seconds longer. With several steps in a row that read the model at many points, such as
-        /// those that blur, it can take minutes or hours. Cancelling the call or its task stops it.
+        /// for parts that have to fit. It does not work for an object made from a mesh, or with
+        /// built-in steps, as those only exist as voxels. The answer then says what is in the way.
+        /// It takes a few seconds longer. With several steps in a row that read the model at many
+        /// points, such as those that blur, it can take minutes or hours. Cancelling the call or its
+        /// task stops it.
         #[serde(default)]
-        // Only developer builds can do this, so other builds do not tell agents about it.
-        #[cfg_attr(not(feature = "distill-dev"), schemars(skip))]
         sharp_edges: bool,
         /// Replaces files that are already there. Only set this if the user wants that. Without
         /// it, only your own earlier exports from this window are replaced.
@@ -698,13 +697,6 @@ mod tests {
         let text = schema.fields.to_string();
         assert!(text.contains("signed_distance"), "{text}");
         assert!(!text.contains("$ref"), "{text}");
-    }
-
-    #[test]
-    fn only_developer_builds_tell_agents_about_sharp_edges() {
-        let schema = schema_of(CommandKind::ExportMesh);
-        let is_told = schema.fields["properties"].get("sharp_edges").is_some();
-        assert_eq!(is_told, cfg!(feature = "distill-dev"));
     }
 
     /// A command written as its schema describes reads back as that same command.

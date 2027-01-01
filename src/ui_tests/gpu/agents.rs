@@ -181,9 +181,6 @@ fn a_later_change_does_not_get_into_a_picture() {
 #[tag(export)]
 #[test]
 fn an_export_that_is_under_way_can_be_cancelled() {
-    if !crate::output::OFFERS_SHARP_EDGES {
-        return;
-    }
     let dir = folder("agents-cancelled");
     let settings = dir.join("settings.json");
     let mut app = build_with_agents(Some(First::Blank { size: 2.0 }));

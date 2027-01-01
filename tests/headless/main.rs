@@ -7,8 +7,6 @@ mod blank;
 mod export;
 mod import;
 mod mesh;
-// Other builds do not offer them.
-#[cfg(feature = "distill-dev")]
 mod sharp_edges;
 
 use std::{

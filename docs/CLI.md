@@ -76,6 +76,7 @@ Writes the result into `DIR` as a mesh, and creates the folder if it does not ex
 | --- | --- | --- |
 | `--name NAME` | The name of `FILE` without its extension, such as `cow` | The name for the exported files, without an extension or a folder. |
 | `--format FORMAT` | `stl` | The mesh format, `stl`, `obj` or `gltf`, which writes a `.glb`. |
+| `--sharp-edges` | Off | Keeps the mesh's edges sharp, which are otherwise rounded off by about half a voxel. It takes longer, and does not work for imported meshes or with built-in steps. [Exporting](USING.md#exporting) explains why. |
 | `--slices KIND` | None | Also writes slices of one of the four kinds below. They go in a zip such as `cow_occ.zip`, or in a single PNG for the kind that is one image. |
 | `--unzipped` | Off | Writes each slice as a separate file in `DIR` instead of in a zip. |
 
