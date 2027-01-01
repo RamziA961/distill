@@ -14,7 +14,10 @@ use super::{
 };
 use crate::{
     object::Editing,
-    ui::theme::{self, Divider, Icon},
+    ui::{
+        editor::text_field::text_field,
+        theme::{self, Divider, Icon},
+    },
 };
 
 /// Lists the modules above the steps. If the object has none, nothing is shown.
@@ -49,8 +52,8 @@ fn label(name: &str) -> String {
     format!("{} {name}", Icon::Module.glyph())
 }
 
-/// Shows the module `name`, whose text is `text`: its name, a button to remove it, what is wrong with
-/// it, and its values. What uses it is highlighted in the lists.
+/// Shows the module `name`, whose text is `text`: a field to rename it, a button to remove it, what
+/// is wrong with it, and its values. What uses it is highlighted in the lists.
 pub(super) fn module(
     ui: &mut egui::Ui,
     name: &str,
@@ -58,18 +61,16 @@ pub(super) fn module(
     model: &Model,
     actions: &mut Actions,
 ) {
-    ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    let row = egui::Layout::right_to_left(egui::Align::Center);
+    let row = ui.horizontal(|ui| {
+        let fields = ui.with_layout(row, |ui| {
             let remove = ui.add(egui::Button::new(Icon::Remove.glyph()).small());
-            if remove.on_hover_text("Remove this module").clicked() {
-                let name = name.to_string();
-                actions.commands.push(Command::RemoveModule { name });
-            }
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate());
-            });
+            let remove = remove.on_hover_text("Remove this module").clicked();
+            (remove, name_field(ui, name))
         });
+        fields.inner
     });
+    let (remove, to) = row.inner;
     let compiled = model.compiled_modules();
     if let Some(error) = compiled.and_then(|compiled| compiled.error(name)) {
         ui.colored_label(theme::ERROR.color, error.to_string());
@@ -81,6 +82,34 @@ pub(super) fn module(
         model,
         actions,
     );
+    // These come last, because the click that leaves the field can also change a value, which goes to
+    // the module by its old name.
+    let name = name.to_string();
+    if remove {
+        actions.commands.push(Command::RemoveModule { name });
+    } else if let Some(to) = to {
+        actions.commands.push(Command::RenameModule { name, to });
+    }
+}
+
+/// A field with the `name` of a module. Returns the name that was typed once the user presses Enter or
+/// leaves the field. Until then it may be half a name, which scripts could not import.
+fn name_field(ui: &mut egui::Ui, name: &str) -> Option<String> {
+    let id = egui::Id::new(("module's name", name));
+    let typed = ui.data(|data| data.get_temp::<String>(id));
+    let mut typed = typed.unwrap_or_else(|| name.to_string());
+    let field = egui::TextEdit::singleline(&mut typed).desired_width(f32::INFINITY);
+    let field = text_field(ui, id, field).response.response;
+    let field =
+        field.on_hover_text("The module's name. What imports it follows when you rename it");
+    if field.has_focus() {
+        ui.data_mut(|data| data.insert_temp(id, typed));
+        return None;
+    }
+    // This also drops what is left from when the field went while the user was typing in it.
+    ui.data_mut(|data| data.remove_temp::<String>(id));
+    let is_given_up = ui.input(|input| input.key_pressed(egui::Key::Escape));
+    (field.lost_focus() && !is_given_up && typed != name).then_some(typed)
 }
 
 /// Draws `parameters`, which are of the module `name`.

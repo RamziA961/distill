@@ -61,6 +61,7 @@ pub fn run_by(world: &mut World, command: Command, by: Actor) -> Result<Outcome,
             | Command::SetScript { .. }
             | Command::RemoveStep { .. }
             | Command::SetModule { .. }
+            | Command::RenameModule { .. }
             | Command::RemoveModule { .. }
     ) {
         settle_typing(world);
@@ -156,6 +157,9 @@ fn carry_out(world: &mut World, command: Command, by: Actor) -> Result<Outcome, 
         }
         Command::SetModule { name, text } => {
             return done(world.run_system_cached_with(object::set_module, (name, text)));
+        }
+        Command::RenameModule { name, to } => {
+            return done(world.run_system_cached_with(object::rename_module, (name, to)));
         }
         Command::RemoveModule { name } => {
             return done(world.run_system_cached_with(object::remove_module, name));

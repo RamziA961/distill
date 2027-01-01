@@ -162,7 +162,7 @@ impl Model<'_, '_> {
 
     /// A name for a new module. Nothing in the object has it, not even a script that imports from a
     /// module that was removed, because that script would then use the new one.
-    pub(super) fn new_module_name(&self, editing: &Editing) -> String {
+    pub(super) fn new_module_name(&self) -> String {
         let steps = self.pipeline().map_or(&[][..], |pipeline| &pipeline.steps);
         let scripts = steps.iter().filter_map(PipelineStep::script);
         let scripts = scripts.filter_map(|script| self.sources.get(script));
@@ -173,7 +173,6 @@ impl Model<'_, '_> {
         free_module_name(|name| {
             modules().any(|(other, _)| other == name)
                 || texts.iter().any(|text| text.contains(name))
-                || editing.has_shown_module(name)
         })
     }
 

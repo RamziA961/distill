@@ -28,7 +28,9 @@ pub use files::{
 pub use history::{Actor, History, Move, move_history, note_changes};
 pub use modules::{BLANK_MODULE, free_module_name, remove_module, set_module};
 pub use size::{Extent, ModelSize, along, set_size};
-pub use steps::{NewStep, StepEdit, add_step, edit_steps, preview_step, set_script, set_values};
+pub use steps::{
+    NewStep, StepEdit, add_step, edit_steps, preview_step, rename_module, set_script, set_values,
+};
 
 mod drafts;
 mod editing;

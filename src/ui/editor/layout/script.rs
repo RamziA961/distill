@@ -326,7 +326,7 @@ fn draw_note(
 /// panel. The errors above the text box come and go while the user types. If the ID changed with
 /// them, the text box would lose its focus and its cursor.
 fn text_id(open: &OpenText) -> egui::Id {
-    egui::Id::new(("text", &open.of))
+    egui::Id::new(("text", &open.of, open.number))
 }
 
 #[cfg(test)]

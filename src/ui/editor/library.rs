@@ -16,7 +16,7 @@ use crate::{
     action::Action,
     command::RunCommand,
     object::{
-        BLANK_MODULE, Editing, ModelSize, OpenObject, operation,
+        BLANK_MODULE, ModelSize, OpenObject, operation,
         ready_made::{Category, READY_MADE, ReadyMade, in_words},
     },
     ui::{
@@ -150,7 +150,6 @@ fn draw(
     mut window: ResMut<LibraryWindow>,
     model: Model,
     object: Option<Res<OpenObject>>,
-    editing: Res<Editing>,
     mut size: ModelSize,
     mut commands: MessageWriter<RunCommand>,
 ) -> Result {
@@ -164,7 +163,7 @@ fn draw(
     let measuring = (size.of(&object, &pipeline.steps)).is_err_and(|error| error.is_not_ready());
     let ctx = contexts.ctx_mut()?;
     let (chosen, left) = dialog::modal(ctx, "library", |ui, on_top| {
-        contents(ui, open, &model, &editing, on_top)
+        contents(ui, open, &model, on_top)
     });
     open.chosen = open.chosen.take().or(chosen);
     let needs_size = |command: &mut Command| matches!(command, Command::AddStep { ready_made, .. } if ready_made.is_some());
@@ -181,13 +180,7 @@ fn draw(
 /// The search field, the cards that it finds, a description of the one that is picked, and the
 /// buttons for a script and a module to write. Returns the command that adds what was chosen. The
 /// keys only apply to this window while it is `on_top`.
-fn contents(
-    ui: &mut egui::Ui,
-    open: &mut Open,
-    model: &Model,
-    editing: &Editing,
-    on_top: bool,
-) -> Option<Command> {
+fn contents(ui: &mut egui::Ui, open: &mut Open, model: &Model, on_top: bool) -> Option<Command> {
     let card_width = PICTURE.x + 2.0 * CARD_MARGIN;
     let columns = COLUMNS as f32;
     let cards_width = columns * card_width + (columns - 1.0) * GAP;
@@ -331,7 +324,7 @@ fn contents(
         });
     }
     module.then(|| Command::SetModule {
-        name: model.new_module_name(editing),
+        name: model.new_module_name(),
         text: BLANK_MODULE.to_string(),
     })
 }

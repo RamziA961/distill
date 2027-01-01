@@ -25,6 +25,9 @@ pub(super) fn describe(before: &PipelineFile, after: &PipelineFile) -> Described
     if before.modules == after.modules {
         return steps_changed(&before.steps, &after.steps);
     }
+    if let Some((from, to)) = renamed_module(before, after) {
+        return (format!("Renamed module {from} to {to}"), None);
+    }
     let changed = changed_modules(before, after);
     if before.steps != after.steps {
         let of_steps = values_in_steps(&before.steps, &after.steps);
@@ -46,6 +49,20 @@ pub(super) fn describe(before: &PipelineFile, after: &PipelineFile) -> Described
             None => ("Changed the modules".into(), None),
         },
     }
+}
+
+/// The old and the new name of the module that was renamed between `before` and `after`, if one was.
+/// Nothing else takes one module away and adds another in a single change.
+pub(super) fn renamed_module<'a>(
+    before: &'a PipelineFile,
+    after: &'a PipelineFile,
+) -> Option<(&'a str, &'a str)> {
+    let only_in = |file: &'a PipelineFile, other: &PipelineFile| {
+        let mut names = (file.modules.keys()).filter(|name| !other.modules.contains_key(*name));
+        let name = names.next()?;
+        names.next().is_none().then_some(name.as_str())
+    };
+    Some((only_in(before, after)?, only_in(after, before)?))
 }
 
 /// The modules that differ between `before` and `after`: each one's name, and its text in both if it
@@ -349,6 +366,15 @@ mod tests {
         let before = file(1.0, &[("hub", one), ("rim", one)]);
         for (after, change) in [
             (file(1.0, &[("hub", one)]), "Removed module rim"),
+            (
+                file(1.0, &[("hub", one), ("edge", one)]),
+                "Renamed module rim to edge",
+            ),
+            // What imports it changes too.
+            (
+                file(2.0, &[("hub", two), ("edge", one)]),
+                "Renamed module rim to edge",
+            ),
             (
                 file(1.0, &[("hub", two), ("rim", one)]),
                 "Set r in module hub to 2",

@@ -150,7 +150,7 @@ pub use extent::{CornerExtent, ExtentCheck, ExtentProbe};
 pub use faces::{FaceCheck, FaceMinimums, FaceProbe, FaceReport};
 pub use format::{SDF_FEATURE, SdfFormatError, check_sdf_format};
 pub use memory::{CardMemory, card_memory};
-pub use modules::{Modules, check_module_name};
+pub use modules::{Modules, check_module_name, with_module_renamed};
 pub use parameters::{Limits, Parameter, ParameterType, ScriptValues};
 pub use readback::{PendingSparseRead, ReadbackError, read_sparse, start_read_sparse};
 pub use remove_crumbs::RemoveCrumbs;

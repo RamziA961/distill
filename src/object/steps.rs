@@ -15,8 +15,10 @@ use crate::{
     object::ready_made::{self, READY_MADE},
 };
 
+mod rename_module;
 mod values;
 
+pub use rename_module::rename_module;
 pub use values::set_values;
 
 /// The initial script of a new step.

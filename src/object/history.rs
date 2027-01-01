@@ -20,7 +20,7 @@ use distill_core::object::{PipelineFile, ScriptFile};
 use super::{Editing, OpenObject, StepEvents, file::step_of};
 use crate::error::UserError;
 
-use describe::{Merge, describe};
+use describe::{Merge, describe, renamed_module};
 
 mod describe;
 
@@ -317,10 +317,10 @@ pub fn note_other_changes(mut steps: Steps, mut events: StepEvents) {
 pub fn move_history(
     In(to): In<Move>,
     mut steps: Steps,
-    editing: Option<ResMut<Editing>>,
+    mut editing: Option<ResMut<Editing>>,
     mut targets: Query<&mut SdfPipeline>,
 ) -> Result<String, UserError> {
-    if let Some(mut editing) = editing {
+    if let Some(editing) = &mut editing {
         editing.flush(&mut steps.sources, &mut steps.modules);
     }
     steps.note(Actor::You);
@@ -340,6 +340,7 @@ pub fn move_history(
     if steps.pipelines.get(&pipeline).is_none() {
         return Err(UserError::new("The pipeline has not loaded yet."));
     }
+    let before = (steps.history.current.as_ref()).map(|(_, before)| before.clone());
     let (change, restored) = steps.history.step(to).ok_or_else(|| {
         UserError::new(match to {
             Move::Undo => "There is nothing to undo.",
@@ -354,6 +355,11 @@ pub fn move_history(
         &modules,
         &mut steps.modules,
     );
+    if let (Some(editing), Some(before)) = (&mut editing, &before)
+        && let Some((from, to)) = renamed_module(before, &restored)
+    {
+        editing.module_renamed(from, to);
+    }
     if let Ok(mut target) = targets.get_mut(model)
         && target
             .preview

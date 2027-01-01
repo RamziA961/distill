@@ -155,9 +155,13 @@ changes, every step that uses it follows. Undo and the history include modules, 
 saved with the object.
 
 To add a module, click **+ Add** and choose **+ Module**. It gets a name such as `module_1`.
-The modules are listed above the steps. Select one to see its values, edit its text in the
-panel at the bottom, or remove it. A step that still uses a removed module no longer
-compiles, until you undo that or change the step. For now, a module cannot be renamed.
+The modules are listed above the steps. Select one to see its values, rename it, edit its
+text in the panel at the bottom, or remove it. A step that still uses a removed module no
+longer compiles, until you undo that or change the step.
+
+To rename a module, type in the field with its name and press Enter. The steps and modules
+that import it are changed to use the new name. If one of them has a syntax error, the
+module keeps its name, and a message says what to fix first.
 
 The steps and modules that use the selected module are highlighted in the lists. One that
 does not compile may not be highlighted until it does. A step also shows the values that it
