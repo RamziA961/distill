@@ -31,7 +31,7 @@ with its cube.
 Two shaders do this work, and explain it:
 [`voxelize`](https://ramzia961.github.io/distill/docs/distill_gpu/shaders/voxelize/index.html)
 finds the distances to a mesh, also if it has holes, and
-[`sparse`](https://ramzia961.github.io/distill/docs/distill_gpu/shaders/sparse/index.html)
+[`sparse`](https://ramzia961.github.io/distill/docs/distill_script/shaders/sparse/index.html)
 stores and reads a field.
 
 The GPU has to support writing half floats from shaders, which is checked at startup.

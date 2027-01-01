@@ -1,9 +1,10 @@
 //! Short ways to create the wgpu objects that distill's compute passes need, with the settings
 //! that they all share.
 
+use distill_script::shaders::Compiled;
 use wgpu::util::DeviceExt;
 
-use crate::{format::SDF_FORMAT, shaders::Compiled};
+use crate::format::SDF_FORMAT;
 
 /// Creates a shader module from `compiled`.
 ///

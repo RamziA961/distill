@@ -3,9 +3,9 @@
 
 use distill_core::{BAND_VOXELS, BRICK, Field, LengthUnit, ModelUnit, SdfGrid, SparseField};
 use distill_gpu::{
-    Band, BrickTally, ReadbackError, Script, ScriptStep, SparseSdf, StepRunner, read_sparse,
+    Band, BrickTally, ReadbackError, ScriptStep, SparseSdf, StepRunner, read_sparse,
 };
-use futures_lite::future::block_on;
+use distill_script::Script;
 use glam::{UVec3, Vec2, Vec3, Vec3Swizzles};
 
 use super::{
@@ -34,10 +34,9 @@ fn build(
     script: &Script,
     values: &[(&str, f64)],
 ) -> ScriptStep {
-    script
-        .values_on(ModelUnit::new(1.0, LengthUnit::Centimetres).ok(), values)
-        .and_then(|values| block_on(ScriptStep::new(device, runner, script, values)))
-        .unwrap_or_else(|e| panic!("{e}"))
+    let values = script.values_on(ModelUnit::new(1.0, LengthUnit::Centimetres).ok(), values);
+    let values = values.unwrap_or_else(|e| panic!("{e}"));
+    made(ScriptStep::new(device, runner, script, values))
 }
 
 /// What `step` makes of the sphere's field, at every voxel.

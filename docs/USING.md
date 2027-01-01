@@ -43,7 +43,7 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 ```
 
 To add a different shape, replace the ball with another one from the
-[library](../crates/distill_gpu/src/shaders/sdf.wesl). You model inside a box around the
+[library](../crates/distill_script/src/shaders/sdf.wesl). You model inside a box around the
 origin, which is 2 units on each side unless you change **Work box** in the top bar. The
 size of the box determines how fine the detail is, so make it about as large as the model.
 Shapes can still extend past it.

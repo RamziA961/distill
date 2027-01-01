@@ -6,8 +6,8 @@ use std::ops::RangeInclusive;
 
 use bevy_egui::egui;
 use distill_core::{LengthUnit, ModelUnit};
-use distill_gpu::{Limits, Parameter, ParameterType, ValueUnit};
 use distill_protocol::{Command, NewValue};
+use distill_script::{Limits, Parameter, ParameterType, ValueUnit};
 
 use crate::{lengths, object::ready_made::in_words};
 

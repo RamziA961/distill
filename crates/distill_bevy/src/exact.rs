@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use distill_core::{SdfGrid, SparseField, TriangleMesh};
-use distill_gpu::{ExactSurface, ReadbackError, Script, ScriptError, ScriptValues};
+use distill_gpu::{ExactSurface, ReadbackError, ScriptBuildError};
+use distill_script::{Script, ScriptValues};
 
 use crate::{FieldSource, SdfData, steps::StepProgram};
 
@@ -18,7 +19,7 @@ pub enum NotExact {
     #[error("step {step} {why}")]
     Step { step: usize, why: &'static str },
     #[error(transparent)]
-    Script(#[from] ScriptError),
+    NotBuilt(#[from] ScriptBuildError),
     #[error(transparent)]
     Read(#[from] ReadbackError),
 }

@@ -2,6 +2,8 @@
 
 use std::pin::Pin;
 
+use distill_script::{Script, ScriptValues};
+
 use super::{
     LABEL,
     asking::{Asking, Needs},
@@ -10,8 +12,8 @@ use super::{
     runner::{Runner, dispatch},
 };
 use crate::{
-    ReadbackError, Script, ScriptError, ScriptValues, compiling::checked_pipelines,
-    step::value_uniforms, wgpu_helpers::buffer_group,
+    ReadbackError, ScriptBuildError, compiling::checked_pipelines, step::value_uniforms,
+    wgpu_helpers::buffer_group,
 };
 
 /// A script that is ready to run at any points, with values for its parameters.
@@ -72,7 +74,7 @@ impl Step {
         sharing: u32,
         script: &Script,
         values: &ScriptValues,
-    ) -> Result<Self, ScriptError> {
+    ) -> Result<Self, ScriptBuildError> {
         let [run] = checked_pipelines(
             &runner.device,
             LABEL,
@@ -81,8 +83,7 @@ impl Step {
             ["distill_script_points"],
             &values.constants(),
         )
-        .await
-        .map_err(|error| ScriptError::Pipeline(error.to_string()))?;
+        .await?;
         let [values, model_unit] = value_uniforms(&runner.device, Some(values));
         let values = [(4, &values), (5, &model_unit)];
         Ok(Self {

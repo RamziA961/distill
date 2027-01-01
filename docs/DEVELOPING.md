@@ -34,10 +34,15 @@ order is:
    a field is, with a small example that goes from a mesh to a field and back.
 3. [`distill_bevy`](https://ramzia961.github.io/distill/docs/distill_bevy/index.html): how a
    model is kept up to date and drawn.
-4. [`distill_gpu`](https://ramzia961.github.io/distill/docs/distill_gpu/index.html): how the
-   GPU does the work. Every
-   [shader](https://ramzia961.github.io/distill/docs/distill_gpu/shaders/index.html) has a
-   page too.
+4. [`distill_script`](https://ramzia961.github.io/distill/docs/distill_script/index.html):
+   what a script is, and how it is checked and changed.
+5. [`distill_gpu`](https://ramzia961.github.io/distill/docs/distill_gpu/index.html): how the
+   GPU does the work.
+
+Every shader has a page too: those of the
+[library](https://ramzia961.github.io/distill/docs/distill_script/shaders/index.html) and
+those of the
+[GPU passes](https://ramzia961.github.io/distill/docs/distill_gpu/shaders/index.html).
 
 Read [Architecture](ARCHITECTURE.md) for the rules that the code follows and the reasons for
 them. To add something, start with [Extending](EXTENDING.md) instead.

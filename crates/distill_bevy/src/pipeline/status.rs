@@ -1,7 +1,8 @@
 //! How an entity's pipeline is doing: whether it has settled, and which steps are broken.
 
 use bevy::prelude::*;
-use distill_gpu::ScriptError;
+use distill_gpu::ScriptBuildError;
+use distill_script::ScriptError;
 
 /// Why a step, or the whole pipeline, cannot run.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -15,9 +16,12 @@ pub enum StepError {
     /// The script does not compile. The compile error is in [`crate::Scripts`].
     #[error("the script does not compile")]
     DoesNotCompile,
-    /// A value does not suit the script, or the GPU refuses it.
+    /// A value does not suit the script.
     #[error(transparent)]
     Script(#[from] ScriptError),
+    /// The script is right, but could not be built for the GPU.
+    #[error(transparent)]
+    NotBuilt(#[from] ScriptBuildError),
 }
 
 /// What is wrong with an entity's pipeline as it is now.

@@ -16,9 +16,10 @@ use bevy::{
 };
 use distill_core::SdfGrid;
 use distill_gpu::{
-    Band, BrickTally, FaceCheck, FaceProbe, ScriptError, SparseSdf, SteepnessCheck, SteepnessProbe,
-    StepCounts, shaders::ShaderError,
+    Band, BrickTally, FaceCheck, FaceProbe, ScriptBuildError, SparseSdf, SteepnessCheck,
+    SteepnessProbe, StepCounts,
 };
+use distill_script::shaders::ShaderError;
 
 use super::{
     fields::{Field, RunFields, schedule},
@@ -197,7 +198,7 @@ pub(super) struct RunDone {
     /// The fields that the run kept, by the step whose output each holds.
     pub(super) kept: Vec<(usize, Arc<SparseSdf>)>,
     /// The steps that the GPU refused to run. They passed their input through instead.
-    pub(super) errors: Vec<(usize, ScriptError)>,
+    pub(super) errors: Vec<(usize, ScriptBuildError)>,
     /// The check of the result's faces, if one was asked for. It can be read back once the run
     /// has been submitted.
     pub(super) faces: Option<FaceProbe>,
@@ -236,7 +237,7 @@ struct Recording {
     outputs: Vec<Arc<SparseSdf>>,
     tally: BrickTally,
     /// The steps that the GPU refused to run. They passed their input through instead.
-    errors: Vec<(usize, ScriptError)>,
+    errors: Vec<(usize, ScriptBuildError)>,
 }
 
 impl Compile for FaceCheck {

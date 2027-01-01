@@ -4,9 +4,10 @@
 
 use distill_core::{BRICK, Bvh, SdfGrid};
 use distill_gpu::{
-    Band, BrickTally, LookStep, Reads, Script, ScriptStep, ScriptValues, SparseSdf, StepRunner,
-    Voxelizer, interpolation_error,
+    Band, BrickTally, LookStep, Reads, ScriptStep, SparseSdf, StepRunner, Voxelizer,
+    interpolation_error,
 };
+use distill_script::{Script, ScriptValues};
 use glam::Vec3;
 
 use super::SHELL;
@@ -35,7 +36,7 @@ fn step<T>(
         &StepRunner,
         &Script,
         ScriptValues,
-    ) -> Result<T, distill_gpu::ScriptError>,
+    ) -> Result<T, distill_gpu::ScriptBuildError>,
     device: &wgpu::Device,
     runner: &StepRunner,
     source: &str,

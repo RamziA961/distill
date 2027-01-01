@@ -3,9 +3,10 @@
 
 use distill_core::{Field, SdfGrid, SparseField};
 use distill_gpu::{
-    Band, BlankFields, ExtentCheck, LookStep, Script, ScriptStep, ScriptValues, SparseSdf,
-    StepRunner, TrueDistances, read_sparse,
+    Band, BlankFields, ExtentCheck, LookStep, ScriptStep, SparseSdf, StepRunner, TrueDistances,
+    read_sparse,
 };
+use distill_script::{Script, ScriptValues};
 use glam::{UVec3, Vec3};
 
 use super::{compiled, gpu, grid_around, made, record, script_then, voxels};
@@ -48,7 +49,7 @@ impl Setup {
             &StepRunner,
             &Script,
             ScriptValues,
-        ) -> Result<T, distill_gpu::ScriptError>,
+        ) -> Result<T, distill_gpu::ScriptBuildError>,
         script: &str,
     ) -> T {
         let script = compiled(script);

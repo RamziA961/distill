@@ -20,9 +20,10 @@ mod runner;
 mod step;
 
 use distill_core::{Distances, Field, SdfGrid, SparseField, TriangleMesh, exact_mesh};
+use distill_script::{Script, ScriptValues};
 use glam::Vec3;
 
-use crate::{ReadbackError, Script, ScriptError, ScriptValues};
+use crate::{ReadbackError, ScriptBuildError};
 use points::PointBuffers;
 use runner::Runner;
 use step::{Step, run_all};
@@ -58,7 +59,7 @@ impl ExactSurface {
         steps: &[(&Script, &ScriptValues)],
         grid: &SdfGrid,
         blank: f32,
-    ) -> Result<Self, ScriptError> {
+    ) -> Result<Self, ScriptBuildError> {
         let runner = Runner::new(device, queue, grid, blank).await?;
         let asking = steps.iter().filter(|(script, _)| script.reads_elsewhere());
         let sharing = asking.count() as u32;

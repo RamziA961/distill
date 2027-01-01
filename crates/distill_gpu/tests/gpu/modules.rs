@@ -1,9 +1,8 @@
 //! Tests steps that share the modules of their object, on an impeller that was made without them.
 
 use distill_core::{Aabb, Distances, Field, SdfGrid};
-use distill_gpu::{
-    Band, ExactSurface, Modules, Script, ScriptStep, SparseSdf, StepRunner, read_sparse,
-};
+use distill_gpu::{Band, ExactSurface, ScriptStep, SparseSdf, StepRunner, read_sparse};
+use distill_script::{Modules, Script};
 use glam::Vec3;
 
 use super::{gpu, made, record};

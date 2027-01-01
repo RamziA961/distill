@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use bevy_egui::egui;
 use distill_bevy::StepError;
-use distill_gpu::{ENTRY_FUNCTION, ScriptError, shaders::SourceLocation};
+use distill_script::{ENTRY_FUNCTION, ScriptError, shaders::SourceLocation};
 use wgsl_parse::lexer::{Lexer, Token};
 
 use crate::ui::theme;
@@ -121,8 +121,7 @@ fn place(text: &str, error: &ScriptError) -> Option<Range<usize>> {
         ScriptError::UnknownParameter(_)
         | ScriptError::ModuleName(_)
         | ScriptError::ReservedModuleName(_)
-        | ScriptError::Module { .. }
-        | ScriptError::Pipeline(_) => None,
+        | ScriptError::Module { .. } => None,
     }
 }
 
@@ -164,7 +163,7 @@ fn declaration(text: &str, keyword: &Token, name: &str) -> Option<Range<usize>> 
 
 #[cfg(test)]
 mod tests {
-    use distill_gpu::Script;
+    use distill_script::Script;
 
     use super::*;
 

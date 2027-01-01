@@ -101,7 +101,7 @@ impl Triangle {
     /// The point on the triangle closest to `p`.
     ///
     /// The method is from Ericson, *Real-Time Collision Detection*, 5.1.5. It mirrors
-    /// `closest_point_on_triangle` in distill_gpu's `distance_fns.wesl`.
+    /// `closest_point_on_triangle` in distill_script's `distance_fns.wesl`.
     pub fn closest_point(&self, p: Vec3) -> Vec3 {
         let (a, b, c) = (self.a, self.b, self.c);
         let ab = b - a;

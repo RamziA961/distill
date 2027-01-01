@@ -10,6 +10,7 @@ publish = false
 bevy = { workspace = true }
 distill_core = { path = "../distill_core" }
 distill_gpu = { path = "../distill_gpu" }
+distill_script = { path = "../distill_script" }
 thiserror = { workspace = true }
 
 [build-dependencies]

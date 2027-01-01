@@ -231,8 +231,7 @@ impl Parameter {
 }
 
 /// A value for each of a script's parameters, checked and ready for the GPU.
-/// [`Script::values`](crate::Script::values) makes this, and
-/// [`ScriptStep::new`](crate::ScriptStep::new) takes it.
+/// [`Script::values`](crate::Script::values) makes this.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptValues {
     /// The given values that are built into the script's pipelines.
@@ -305,7 +304,7 @@ impl ScriptValues {
 
     /// How many millimetres one model unit is, for the uniform that the script reads it from.
     /// Nothing reads it in a script that uses no lengths in real units.
-    pub(crate) fn millimetres_per_unit(&self) -> f32 {
+    pub fn millimetres_per_unit(&self) -> f32 {
         self.millimetres_per_unit.unwrap_or_default()
     }
 
@@ -316,7 +315,8 @@ impl ScriptValues {
         self.constants == other.constants
     }
 
-    pub(crate) fn constants(&self) -> Vec<(&str, f64)> {
+    /// The values that have to be built into the pipelines, each with its parameter's name.
+    pub fn constants(&self) -> Vec<(&str, f64)> {
         self.constants
             .iter()
             .map(|(name, value)| (name.as_str(), *value))
@@ -325,7 +325,7 @@ impl ScriptValues {
 
     /// The contents of the uniform that the script loads its values from. It is never empty,
     /// because a buffer cannot be.
-    pub(crate) fn uniform(&self) -> Vec<u32> {
+    pub fn uniform(&self) -> Vec<u32> {
         let mut words = self.loaded.clone();
         words.resize(words.len().max(1).next_multiple_of(4), 0);
         words

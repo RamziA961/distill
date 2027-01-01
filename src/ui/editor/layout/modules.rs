@@ -4,8 +4,8 @@
 use bevy::prelude::*;
 use bevy_egui::egui;
 use distill_bevy::ScriptSource;
-use distill_gpu::Parameter;
 use distill_protocol::Command;
+use distill_script::Parameter;
 
 use super::{
     Actions, Model, Selection,

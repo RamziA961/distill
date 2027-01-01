@@ -1,6 +1,6 @@
 // The bindings of the sparse field that distill's `sparse` module reads, in a material's bind
 // group. The materials of the preview and of the section plane bind it here. This module is
-// registered as `distill::sparse_field`, in place of distill_gpu's own version, which has the
+// registered as `distill::sparse_field`, in place of distill_script's own version, which has the
 // bindings for its passes.
 
 import distill::common_types::SdfGrid;

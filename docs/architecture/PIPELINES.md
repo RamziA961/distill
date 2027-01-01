@@ -31,10 +31,10 @@ the pipeline [stays as it was](#pipelines).
 Scripts import the shared modules of the `distill` package: `script`, `sdf`, `space`,
 `noise`, `pattern` and `lattice`. Their reference is generated from the comments in these
 shaders. The app's list of functions, the reference served to agents and the
-[Rust docs](https://ramzia961.github.io/distill/docs/distill_gpu/shaders/index.html) all
+[Rust docs](https://ramzia961.github.io/distill/docs/distill_script/shaders/index.html) all
 come from there, so there is nothing else to keep up to date. The tests compile every
 example.
-[`script`](https://ramzia961.github.io/distill/docs/distill_gpu/shaders/script/index.html)
+[`script`](https://ramzia961.github.io/distill/docs/distill_script/shaders/script/index.html)
 explains how to write a script and how it is run.
 
 ### Modules

@@ -3,15 +3,10 @@
 
 use bytemuck::{Pod, Zeroable};
 use distill_core::SdfGrid;
-
-/// Whether texels are whole floats instead of half floats. This is only the case in a browser,
-/// where wgpu has no way to ask for writing half floats from shaders. It takes twice the memory,
-/// but gives the same values, as the shaders round them to half floats either way. Shaders call
-/// this `whole_floats`.
-pub(crate) const WHOLE_FLOATS: bool = cfg!(target_family = "wasm");
+use distill_script::shaders::WHOLE_FLOATS;
 
 /// The texel format of SDF textures: one half or whole float for each voxel (see
-/// `WHOLE_FLOATS`). The field is stored in voxels, not in model units (see [`sdf_texels`]).
+/// [`WHOLE_FLOATS`]). The field is stored in voxels, not in model units (see [`sdf_texels`]).
 /// Shaders both write it as a storage texture and sample it, which requires [`SDF_FEATURE`].
 pub const SDF_FORMAT: wgpu::TextureFormat = if WHOLE_FLOATS {
     wgpu::TextureFormat::R32Float

@@ -1,6 +1,6 @@
 //! Runs each of the examples in the library's docs on a model.
 
-use distill_gpu::shaders::{example_script, functions};
+use distill_script::shaders::{example_script, functions};
 
 use super::{grid_around, scripts::run};
 use test_tag::tag;

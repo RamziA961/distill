@@ -10,9 +10,10 @@ use bevy::{
 };
 use distill_core::object::{BuiltIn, Operation, PERCENT};
 use distill_gpu::{
-    Banded, LookStep, RemoveCrumbs, Script, ScriptError, ScriptStep, ScriptValues, SparseSdf,
-    StepRunner, StepWork, TrueDistances, shaders::ShaderError,
+    Banded, LookStep, RemoveCrumbs, ScriptBuildError, ScriptStep, SparseSdf, StepRunner, StepWork,
+    TrueDistances,
 };
+use distill_script::{Script, ScriptValues, shaders::ShaderError};
 
 use crate::gpu::on_demand::{Compile, Later, compiled};
 
@@ -24,8 +25,8 @@ struct Pipelines {
     /// The values that the pipelines are built with. They can also run other values, as long as
     /// the built-in ones are the same.
     values: ScriptValues,
-    step: Later<Result<ScriptStep, ScriptError>>,
-    look: Later<Result<LookStep, ScriptError>>,
+    step: Later<Result<ScriptStep, ScriptBuildError>>,
+    look: Later<Result<LookStep, ScriptBuildError>>,
 }
 
 impl Pipelines {
@@ -83,7 +84,7 @@ impl StepProgram {
     /// Why the GPU refuses the step, if it has been found to. A rough look can find this out first.
     /// Once the step itself has been built, only that counts, so that a step which has been accepted
     /// is not refused later.
-    pub(crate) fn refusal(&self) -> Option<ScriptError> {
+    pub(crate) fn refusal(&self) -> Option<ScriptBuildError> {
         let Self::Script(program) = self else {
             return None;
         };
@@ -150,7 +151,7 @@ impl ScriptProgram {
     }
 
     /// What runs the script, or why the GPU refuses it. `None` until it has been built.
-    fn step(&self) -> Option<Result<ScriptStep, ScriptError>> {
+    fn step(&self) -> Option<Result<ScriptStep, ScriptBuildError>> {
         let step = self.pipelines.step.get()?.as_ref();
         Some(
             step.map_err(Clone::clone)
@@ -160,7 +161,7 @@ impl ScriptProgram {
 
     /// What takes a rough look at the script, or why the GPU refuses it. `None` until it has been
     /// built.
-    fn look(&self) -> Option<Result<LookStep, ScriptError>> {
+    fn look(&self) -> Option<Result<LookStep, ScriptBuildError>> {
         let look = self.pipelines.look.get()?.as_ref();
         Some(
             look.map_err(Clone::clone)
@@ -333,7 +334,7 @@ impl GpuSteps {
         program: &StepProgram,
         input: Banded,
         output: Banded,
-    ) -> (StepWork, Option<ScriptError>) {
+    ) -> (StepWork, Option<ScriptBuildError>) {
         let wgpu_device = device.wgpu_device();
         match program {
             StepProgram::Script(program) => {

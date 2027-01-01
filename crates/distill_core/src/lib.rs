@@ -1,9 +1,9 @@
 //! The parts of distill that need neither a GPU nor a window: meshes, fields, and the files that
 //! objects are saved in.
 //!
-//! `distill_gpu`, `distill_bevy` and the app build on this. `distill_gpu` computes fields on the
-//! GPU from the types here, and the app uses it to open, save, measure and export. Nothing here
-//! depends on Bevy or on a GPU, so it can be tested on any machine.
+//! `distill_script`, `distill_gpu`, `distill_bevy` and the app build on this. `distill_gpu` computes
+//! fields on the GPU from the types here, and the app uses it to open, save, measure and export.
+//! Nothing here depends on Bevy or on a GPU, so it can be tested on any machine.
 //!
 //! # From a mesh to a field and back
 //!

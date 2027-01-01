@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 use distill_bevy::{PipelineStep, ScriptSource, StepKind};
 use distill_core::{ModelUnit, object::BuiltIn};
-use distill_gpu::Modules;
 use distill_protocol::NewValue;
+use distill_script::Modules;
 
 use super::{OpenSteps, existing, modules, not_loaded};
 use crate::{error::UserError, lengths};
@@ -121,12 +121,12 @@ fn changed_by(
         };
         let set = || {
             let text = match unit.map(lengths::value_unit_from_client) {
-                Some(unit) => distill_gpu::set_unit(text, name, unit, model_unit)?,
+                Some(unit) => distill_script::set_unit(text, name, unit, model_unit)?,
                 None => text.clone(),
             };
             match *value {
                 Some(value) => {
-                    distill_gpu::set_value(&text, compiled, module.as_deref(), name, value)
+                    distill_script::set_value(&text, compiled, module.as_deref(), name, value)
                 }
                 None => Ok(text),
             }

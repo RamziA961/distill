@@ -9,10 +9,21 @@
 #[cfg(target_arch = "wasm32")]
 mod browser;
 
-use crate::{
-    shaders::Compiled,
-    wgpu_helpers::{pipeline, shader},
-};
+use distill_script::shaders::{Compiled, ShaderError};
+
+use crate::wgpu_helpers::{pipeline, shader};
+
+/// Why a user's script could not be built for the GPU. The script was checked before, so this is a bug
+/// in distill or in the driver.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum ScriptBuildError {
+    /// One of the shaders that run the script could not be compiled.
+    #[error(transparent)]
+    Shader(#[from] ShaderError),
+    /// wgpu or the driver does not take the script, and this is what it said.
+    #[error("the GPU refused the script: {0}")]
+    Refused(String),
+}
 
 /// Builds a pipeline for each of `entry_points` of `compiled`, which was made from a user's
 /// scripts. `constants` are built in.
@@ -26,7 +37,7 @@ pub(crate) async fn checked_pipelines<const N: usize>(
     compiled: Compiled,
     entry_points: [&str; N],
     constants: &[(&str, f64)],
-) -> Result<[wgpu::ComputePipeline; N], wgpu::Error> {
+) -> Result<[wgpu::ComputePipeline; N], ScriptBuildError> {
     let checked = || device.push_error_scope(wgpu::ErrorFilter::Validation);
     let scope = checked();
     let shader = shader(device, label, compiled);
@@ -39,7 +50,7 @@ pub(crate) async fn checked_pipelines<const N: usize>(
     })
     .await;
     match bad_shader.await.or(bad_pipeline.await) {
-        Some(error) => Err(error),
+        Some(error) => Err(ScriptBuildError::Refused(error.to_string())),
         None => Ok(pipelines),
     }
 }

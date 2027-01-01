@@ -97,7 +97,7 @@ pub fn write_old_values(steps: &mut [StepFile]) {
             continue;
         };
         for (parameter, value) in std::mem::take(&mut script.old_values) {
-            match distill_gpu::replace_value(&script.text, &parameter, value) {
+            match distill_script::replace_value(&script.text, &parameter, value) {
                 Ok(text) => script.text = text,
                 Err(error) => {
                     warn!("The value {value} of {parameter} in {name} was dropped: {error}");
@@ -365,9 +365,9 @@ mod tests {
                 let object =
                     ObjectFile::read(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 load(&object.source);
-                let modules = distill_gpu::Modules::compile(&object.pipeline.modules);
+                let modules = distill_script::Modules::compile(&object.pipeline.modules);
                 for script in object.pipeline.steps.iter().filter_map(StepFile::script) {
-                    distill_gpu::Script::compile_with(&script.text, &modules)
+                    distill_script::Script::compile_with(&script.text, &modules)
                         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 }
                 opened += 1;

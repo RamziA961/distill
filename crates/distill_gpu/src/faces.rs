@@ -1,14 +1,10 @@
 //! Checks whether a field fits its grid, or whether the solid is cut off at an edge.
 
 use distill_core::{Aabb, SdfGrid};
+use distill_script::shaders::ShaderError;
 use glam::UVec3;
 
-use crate::{
-    ReadbackError, SparseSdf,
-    field_pass::FieldPass,
-    readback::WordProbe,
-    shaders::{self, ShaderError},
-};
+use crate::{ReadbackError, SparseSdf, field_pass::FieldPass, readback::WordProbe, shaders};
 
 /// Must match `@workgroup_size` of `faces` in `faces.wesl`.
 const FACE_WORKGROUP_SIZE: u32 = 8;

@@ -1,11 +1,12 @@
 //! Runs a script on the GPU as a step, which reads one field and writes another. The comments at
 //! the top of `step.wesl` and `script_entry.wesl` explain how this works on the GPU.
 
+use distill_script::{Script, ScriptValues, shaders::ShaderError};
+
 use crate::{
-    Band, Banded, Script, ScriptError, ScriptValues, SparseSdf,
+    Band, Banded, ScriptBuildError, SparseSdf,
     compiling::{checked_pipelines, compile},
-    shaders::{self, ShaderError},
-    sparse,
+    shaders, sparse,
     step_work::{Bricks, Dispatch, Over, StepWork},
     wgpu_helpers::{
         buffer_group, filled_buffer, group, group_layout, pipeline, pipeline_layout, read,
@@ -40,7 +41,7 @@ impl ScriptStep {
         runner: &StepRunner,
         script: &Script,
         values: ScriptValues,
-    ) -> Result<Self, ScriptError> {
+    ) -> Result<Self, ScriptBuildError> {
         let entry_points = ["distill_script_corners", "distill_script_bricks"];
         let [corners, bricks] = build(device, runner, script, &values, entry_points).await?;
         Ok(Self {
@@ -83,7 +84,7 @@ impl LookStep {
         runner: &StepRunner,
         script: &Script,
         values: ScriptValues,
-    ) -> Result<Self, ScriptError> {
+    ) -> Result<Self, ScriptBuildError> {
         let [look] = build(device, runner, script, &values, ["distill_script_look"]).await?;
         Ok(Self { look, values })
     }
@@ -106,17 +107,16 @@ async fn build<const N: usize>(
     script: &Script,
     values: &ScriptValues,
     entry_points: [&str; N],
-) -> Result<[wgpu::ComputePipeline; N], ScriptError> {
+) -> Result<[wgpu::ComputePipeline; N], ScriptBuildError> {
     checked_pipelines(
         device,
         "distill script",
         &runner.layout,
-        (*script.shader).clone(),
+        script.shader().clone(),
         entry_points,
         &values.constants(),
     )
     .await
-    .map_err(|error| ScriptError::Pipeline(error.to_string()))
 }
 
 /// The uniforms that a script reads its `values` from, and the length of a model unit. A step that is

@@ -86,8 +86,8 @@ pub struct TooManyBricks {
 /// the first from a mesh, each step reads one and writes the next, and the app draws the last.
 ///
 /// It is called sparse because only the cells near the surface have a value for every voxel, in a
-/// brick. The others only have values at their corners. [`shaders::sparse`](crate::shaders::sparse)
-/// explains how this works.
+/// brick. The others only have values at their corners. The page of `sparse` in
+/// [`distill_script::shaders`] explains how this works.
 ///
 /// The number of bricks that there is room for is set when the field is created, but how many are
 /// needed is only known once it has been written. If there were too few, the field has gaps near
@@ -324,8 +324,8 @@ impl SparseSdf {
     /// The values at the corners of the cells, which shaders bind as `field_coarse`.
     ///
     /// This, [`Self::table`], [`Self::pool_view`] and [`Self::sampler`] are for a program that
-    /// reads the field in its own shaders, as the app's preview does. See
-    /// [`shaders::sparse_field`](crate::shaders::sparse_field).
+    /// reads the field in its own shaders, as the app's preview does. See the page of `sparse_field`
+    /// in [`distill_script::shaders`].
     pub fn coarse(&self) -> &wgpu::Buffer {
         &self.coarse
     }
@@ -529,7 +529,7 @@ mod tests {
     fn the_field_bindings_match_uploaded_layouts() {
         // When the module is imported, the field's bindings are renamed, so check them in their
         // own module.
-        let sparse = shaders::LIBRARY
+        let sparse = distill_script::shaders::LIBRARY
             .into_iter()
             .find(|file| file.name == "sparse_field")
             .unwrap();

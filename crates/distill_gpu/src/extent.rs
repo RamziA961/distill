@@ -2,6 +2,7 @@
 //! uses this to choose the grid for the real run.
 
 use distill_core::{Aabb, BRICK, SdfGrid};
+use distill_script::shaders::ShaderError;
 use glam::Vec3;
 
 use crate::{
@@ -9,8 +10,7 @@ use crate::{
     faces::{FaceMinimums, from_key},
     field_pass::FieldPass,
     readback::WordProbe,
-    shaders::{self, ShaderError},
-    sparse,
+    shaders, sparse,
 };
 
 /// Must match `@workgroup_size` of `extent` in `extent.wesl`.

@@ -11,7 +11,7 @@ use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
-use distill_gpu::{Modules, Parameter, Script, ScriptError};
+use distill_script::{Modules, Parameter, Script, ScriptError};
 
 /// The file extension of scripts. Bevy's shader loader already uses plain `.wesl`. Bevy picks
 /// the loader with the longest matching extension, so scripts need a longer one.
@@ -117,7 +117,7 @@ impl Scripts {
         text: &str,
     ) -> Vec<Parameter> {
         let known = self.known.get(&id.into()).and_then(|known| known.get(name));
-        distill_gpu::read_parameters(text, known.map_or(&[], Vec::as_slice))
+        distill_script::read_parameters(text, known.map_or(&[], Vec::as_slice))
     }
 
     /// Whether the script `id`, which is now `source`, was compiled as it is now.

@@ -1,5 +1,5 @@
 //! Compiles and checks the scripts that users write. This runs on the CPU, so a script can be
-//! checked on every edit, without a GPU. The `step` module then runs it on the GPU.
+//! checked on every edit, without a GPU. `distill_gpu` then runs it on the GPU.
 
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -104,10 +104,6 @@ pub enum ScriptError {
         "a module cannot be called `{0}`, because WGSL reserves that word; add to it or use another"
     )]
     ReservedModuleName(String),
-    /// The GPU refused the step. The earlier checks should have caught any mistake in the script
-    /// or its values, so this is a bug in distill or in the driver.
-    #[error("the GPU refused the script: {0}")]
-    Pipeline(String),
 }
 
 impl ScriptError {
@@ -146,8 +142,8 @@ impl ScriptError {
 /// `override height: f32 = 0.5;`. It can also use a library of shapes and patterns: see
 /// [`shaders::script`] for all the rules.
 ///
-/// To run a script, get values for its parameters from [`Self::values`], and make a
-/// [`ScriptStep`](crate::ScriptStep).
+/// To run a script, get values for its parameters from [`Self::values`]. `distill_gpu` makes a step
+/// from both.
 #[derive(Clone, Debug)]
 pub struct Script {
     /// The script with the code that loads its values, but without the entry points that run it.
@@ -157,7 +153,7 @@ pub struct Script {
     /// The names of the modules that the compiler read for it.
     modules: Arc<BTreeSet<String>>,
     /// The compiled script, including the entry points that run it.
-    pub(crate) shader: Arc<Compiled>,
+    shader: Arc<Compiled>,
     /// The forms of the script and of the modules that it uses.
     forms: Vec<Form>,
     /// See [`Self::wording`].
@@ -276,6 +272,11 @@ impl Script {
         Arc::ptr_eq(&self.shader, &other.shader)
     }
 
+    /// The compiled script, with the entry points that run it on a grid.
+    pub fn shader(&self) -> &Compiled {
+        &self.shader
+    }
+
     /// Whether the script uses the field before it, through `d` or `sample_sdf`. If it only makes a
     /// shape of its own, the steps before it make no difference.
     pub fn reads_input(&self) -> bool {
@@ -283,19 +284,19 @@ impl Script {
     }
 
     /// Whether the script reads its input at other points than the one it runs at.
-    pub(crate) fn reads_elsewhere(&self) -> bool {
+    pub fn reads_elsewhere(&self) -> bool {
         self.uses.elsewhere
     }
 
     /// Whether the script reads its input at other points, and never uses `d`, the distance at the
     /// point itself.
-    pub(crate) fn only_reads_elsewhere(&self) -> bool {
+    pub fn only_reads_elsewhere(&self) -> bool {
         self.uses.elsewhere && !self.uses.distance
     }
 
     /// The script with the entry point that runs it at a list of points, compiled. If it
     /// [only reads elsewhere](Self::only_reads_elsewhere), the entry point does not need `d`.
-    pub(crate) fn at_points(&self) -> Result<Compiled, ShaderError> {
+    pub fn at_points(&self) -> Result<Compiled, ShaderError> {
         let before = match self.only_reads_elsewhere() {
             true => "var held = true; return distill::script_input::read_input(p, &held);",
             false => "return d;",

@@ -18,7 +18,7 @@ pub const LEAF: u32 = u32::MAX;
 /// A box either has two smaller boxes in it, or it is a leaf, which has triangles. In a leaf,
 /// `count` is how many there are, and `left` is the index of the first in [`Bvh::triangles`]. In
 /// the others, `count` is 0, and `left` and `right` are the indices of the smaller boxes.
-// This has the same layout as `BvhNode` in distill_gpu's `common_types.wesl`.
+// This has the same layout as `BvhNode` in distill_script's `common_types.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GpuBvhNode {
@@ -61,7 +61,7 @@ impl GpuBvhNode {
 }
 
 /// A triangle, as the GPU reads it.
-// This has the same layout as `Triangle` in distill_gpu's `common_types.wesl`.
+// This has the same layout as `Triangle` in distill_script's `common_types.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GpuTriangle {
@@ -91,7 +91,7 @@ impl From<&Triangle> for GpuTriangle {
 /// [`Bvh::winding_number`] uses this for boxes that are far away, where the difference is too small
 /// to matter. The piece is at the triangles' centre, and [`Self::area_normal`] is the sum of
 /// theirs. None of them reaches further than `radius` from the centre.
-// This has the same layout as `Dipole` in distill_gpu's `common_types.wesl`.
+// This has the same layout as `Dipole` in distill_script's `common_types.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct GpuDipole {

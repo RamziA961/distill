@@ -1,8 +1,8 @@
 //! The library modules that scripts can import, in the form that is useful for the author of a
-//! script. They come directly from the sources of `distill_gpu`, so nothing is written twice.
+//! script. They come directly from the sources of `distill_script`, so nothing is written twice.
 
-use distill_gpu::shaders::{LIBRARY, PACKAGE, SCRIPT_MODULES, functions, reference, summary};
 use distill_protocol::{Library, LibraryModule, LibraryStep};
+use distill_script::shaders::{LIBRARY, PACKAGE, SCRIPT_MODULES, functions, reference, summary};
 
 use crate::object::ready_made::READY_MADE;
 

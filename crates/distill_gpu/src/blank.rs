@@ -2,10 +2,11 @@
 
 use bytemuck::{Pod, Zeroable};
 use distill_core::SdfGrid;
+use distill_script::shaders::ShaderError;
 
 use crate::{
     compiling::compile,
-    shaders::{self, ShaderError},
+    shaders,
     sparse::{self, SparseSdf},
     wgpu_helpers::{
         buffer_group, dispatch_over, group_layout, pipeline, pipeline_layout, read_write, shader,

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use bevy::{ecs::system::SystemParam, prelude::*};
 use distill_bevy::{Pipeline, PipelineStep, ScriptModules, ScriptSource, Scripts, SdfPipeline};
 use distill_core::object::Operation;
-use distill_gpu::Modules;
+use distill_script::Modules;
 
 use super::{Editing, OpenObject, size::ModelSize};
 use crate::{
@@ -487,9 +487,9 @@ mod tests {
 
     #[test]
     fn the_scripts_steps_start_with_compile() {
-        distill_gpu::Script::compile(BLANK_SCRIPT).unwrap();
+        distill_script::Script::compile(BLANK_SCRIPT).unwrap();
         for side in [WorkBox::SIDES.start(), &2.0, WorkBox::SIDES.end()] {
-            distill_gpu::Script::compile(&first_shape_script(*side)).unwrap();
+            distill_script::Script::compile(&first_shape_script(*side)).unwrap();
         }
     }
 }
