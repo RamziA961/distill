@@ -9,7 +9,8 @@
 //! 3. [`check`] compares that with the model.
 //! 4. [`write_step`] writes it as a STEP file.
 //!
-//! Any of them can find that a model has no such solid, and then says [what is wrong](Problem).
+//! Any of them can find that a model has no such solid, and then says [what is wrong](Problem), where,
+//! and [what usually helps](Problem::help).
 //!
 //! ```
 //! use distill_core::{Aabb, Distances, Field, SdfGrid, exact_mesh};
@@ -76,7 +77,7 @@ mod surface;
 pub use build::build;
 pub use check::{Checked, check};
 pub use problem::Problem;
-pub use recognise::{Face, Faces, Place, recognise};
+pub use recognise::{Cause, Face, Faces, Place, recognise};
 pub use solid::Solid;
 pub use step::write_step;
 pub use surface::{Axis, Cone, Cylinder, Plane, Sphere, Surface, Torus};

@@ -55,3 +55,10 @@ CAD programs build on these faces, so a wrong one is worse than a missing one.
   lies on neither face exactly. It goes to one of them only if it is close to both, or lies
   exactly on one. Anything else that is left is reported, even a bump of a few triangles in
   the middle of a flat side.
+- **A place says why it has no face**, because each reason needs another change to the
+  model. A strip narrower than a voxel needs a higher resolution. A soft seam goes on
+  smoothly into the faces beside it, and can become a round fillet. Anything else, such as
+  an oval hole or a gear tooth, is a free shape. This is measured along the border of the
+  place.
+- **Small bits that are close to each other are one place.** The mesh can break a tiny bevel
+  into a hundred bits. A list of those would hide everything else.
