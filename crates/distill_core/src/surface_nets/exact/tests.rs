@@ -163,6 +163,31 @@ fn balls_that_nearly_touch_have_no_spikes() {
     }
 }
 
+/// The rim of this cone is thinner than a voxel. It used to get a tiny tunnel, where the grid only has
+/// solid in two corners across from each other.
+#[test]
+fn a_thin_rim_has_no_tunnel() {
+    let turn = Quat::from_xyzw(-0.072_237_92, 0.485_532_43, 0.064_928_204, 0.868_806_2);
+    let (sin, cos) = (0.3 + 0.05 * 7.219_159f32).sin_cos();
+    let distance = |p: Vec3| {
+        let q = turn * p;
+        let across = Vec2::new(q.x, q.z).length();
+        (across * cos + (q.y - 11.026_232) * sin).max(-6.843_425_8 - q.y)
+    };
+    let bounds = Aabb::new(Vec3::splat(-30.0), Vec3::splat(30.0));
+    let grid = SdfGrid::fit(&bounds, 96, 4).unwrap();
+    let [usual, exact] = meshes(&grid, distance);
+    assert_eq!(tunnels(&usual), 1, "the grid alone is no longer wrong");
+    assert_eq!(tunnels(&exact), 0);
+}
+
+/// How many tunnels go through a mesh that is a single part.
+fn tunnels(mesh: &TriangleMesh) -> usize {
+    assert_eq!(MeshCheck::of(mesh).parts, 1);
+    // This is Euler's formula. Each triangle has three edges, and shares each with another.
+    (2 + mesh.triangles.len() / 2 - mesh.positions.len()) / 2
+}
+
 /// Half the size of the tilted box.
 const HALF: Vec3 = Vec3::new(0.5, 0.35, 0.4);
 

@@ -42,8 +42,8 @@ flowchart LR
 ## Placing the vertices
 
 - **The grid still finds the surface.** It says which cells the surface passes through, and
-  only the vertices are placed exactly. This is quick, and the exact mesh has the same parts
-  as the preview. A detail too small for the grid is missing from both.
+  only the vertices are placed exactly. This is quick, but a detail too small for the grid
+  is missing from the exact mesh too.
 - **Placing the vertices is ordinary code on the CPU.** All it needs is a way to ask for
   distances, and it asks for many at once, so that the GPU does the heavy part. It can be
   tested without a GPU, on shapes whose distance is known from a formula.
@@ -52,9 +52,16 @@ flowchart LR
   surface can pass between the same eight. Each then gets its own vertex, in the usual mesh
   too. If they shared one, triangles would stretch across the gap as spikes.
 - **Every edge has two triangles.** Slicers and CAD programs need this to tell what is
-  inside. Where the grid cannot tell whether two corners of the solid touch, the mesh keeps
-  them apart. In rare places that would put four triangles at one edge, and the mesh joins
-  them there. Only where the box cuts a model off is the mesh open.
+  inside. In rare places four would meet at one, and the mesh then joins or parts the solid
+  there, even if the model says otherwise. So a rod or the tip of a rim that is only about a
+  voxel thick can still break into specks. Only where the box cuts a model off is the mesh
+  open.
+- **The model says where a thin rim goes on.** Where solid corners of the grid lie across
+  from each other, the grid cannot tell whether the solid goes on between them. The usual
+  mesh leaves a gap, because separate parts must not grow together. In a thin rim, that
+  makes a tiny tunnel. An exact mesh asks for the distance halfway instead. Well-known ways
+  to guess it from the corners, such as the asymptotic decider, were right only half of the
+  time near sharp edges.
 - **Exact vertices matter more than perfect triangles.** Along a sharp edge, several
   vertices lie in one line, and a few of the thin triangles between them fold back on their
   neighbours, or cut through others nearby. A CAD program can refuse a mesh with triangles

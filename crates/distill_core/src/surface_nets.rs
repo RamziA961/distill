@@ -19,7 +19,7 @@ mod sheets;
 
 use cell_map::CellMap;
 pub use exact::exact_mesh;
-use joined::joined_sides;
+use joined::JoinedSides;
 use quad::Quad;
 use sheets::{CELL_EDGES, Sheet, edge_from, edges_of_sheets};
 
@@ -32,7 +32,30 @@ use sheets::{CELL_EDGES, Sheet, edge_from, edges_of_sheets};
 /// Everywhere else, an edge has exactly two triangles, however the surface runs. Slicers and CAD
 /// programs rely on this.
 pub fn surface_nets(field: &Field) -> TriangleMesh {
-    SurfaceNet::new(field).into_mesh()
+    surface_net(field).into_mesh()
+}
+
+/// The surface of `field`, with a gap wherever the grid cannot tell whether the solid goes on.
+fn surface_net(field: &Field) -> SurfaceNet {
+    SurfaceNet::new(field, &crossed_cells(field), JoinedSides::default())
+}
+
+/// A cell that the surface passes through, by its lowest voxel, and a bit for each of its corners, set
+/// if that corner is in the solid.
+type CrossedCell = (UVec3, u8);
+
+/// The cells that the surface of `field` passes through.
+fn crossed_cells(field: &Field) -> Vec<CrossedCell> {
+    if field.grid.resolution.min_element() < 2 {
+        return Vec::new();
+    }
+    (field.cells_that_may_cross())
+        .filter_map(|cell| {
+            let values = field.cube(cell);
+            let inside = (0..8).fold(0u8, |bits, i| bits | u8::from(values[i] < 0.0) << i);
+            (inside != 0 && inside != u8::MAX).then_some((cell, inside))
+        })
+        .collect()
 }
 
 /// The surface of a field before it is cut into triangles: a vertex for each sheet of it in each
@@ -48,37 +71,26 @@ struct SurfaceNet {
 }
 
 impl SurfaceNet {
-    /// Finds the surface of `field`, with the vertices of the usual mesh: see [`surface_nets`].
-    fn new(field: &Field) -> Self {
+    /// Joins the surface of `field` in its `crossed` cells, with the vertices of the usual mesh: see
+    /// [`surface_nets`]. `joined` are the sides of cells where the solid is known to go on.
+    fn new(field: &Field, crossed: &[CrossedCell], joined: JoinedSides) -> Self {
         let mut net = Self {
             grid: field.grid,
             positions: Vec::new(),
             sheets: Vec::new(),
             quads: Vec::new(),
         };
-        if field.grid.resolution.min_element() < 2 {
-            return net;
-        }
-
-        let mut crossed = Vec::new();
-        for cell in field.cells_that_may_cross() {
-            let values = field.cube(cell);
-            let inside = (0..8).fold(0u8, |bits, i| bits | u8::from(values[i] < 0.0) << i);
-            if inside != 0 && inside != u8::MAX {
-                crossed.push((cell, inside));
-            }
-        }
-
         // There are only so many ways for a cell's corners to be solid, so each is worked out once.
         let usual_sheets: Vec<_> = (0..=u8::MAX)
             .map(|solid| edges_of_sheets(solid, 0))
             .collect();
-        let joined = joined_sides(&crossed);
+        let joined = joined.without_crowded_edges(crossed);
         let mut first_vertices = CellMap::new(field.grid.resolution);
-        for &(cell, inside) in &crossed {
+        for &(cell, inside) in crossed {
             first_vertices.insert(cell, net.positions.len() as u32);
             let values = field.cube(cell);
-            let with_joined = (joined.get(&cell)).map(|&sides| edges_of_sheets(inside, sides));
+            let sides = joined.of(cell);
+            let with_joined = (sides != 0).then(|| edges_of_sheets(inside, sides));
             let edges_of_sheets =
                 (with_joined.as_ref()).unwrap_or(&usual_sheets[usize::from(inside)]);
             let all_edges = edges_of_sheets.iter().fold(0, |all, edges| all | edges);
@@ -102,7 +114,7 @@ impl SurfaceNet {
         };
         // These edges start at a cell's lowest voxel, so any edge that the surface crosses belongs
         // to a cell that it passes through.
-        for (voxel, inside) in crossed {
+        for &(voxel, inside) in crossed {
             let quads = (0..3).filter_map(|axis| edge_quad(vertex_on, voxel, inside, axis));
             net.quads.extend(quads);
         }
@@ -192,6 +204,7 @@ fn edge_quad(
 mod tests {
     use std::collections::HashMap;
 
+    use super::sheets::{unclear_sides, upper_side};
     use super::*;
     use crate::random::Random;
     use crate::{geometry::Aabb, grid::SdfGrid, sparse::SparseField};
@@ -316,8 +329,7 @@ mod tests {
     }
 
     /// In noise, a cell can have any of its corners in the solid, whatever the cells beside it have.
-    #[test]
-    fn noise_has_two_triangles_at_every_edge() {
+    fn noise() -> (SdfGrid, Vec<f32>) {
         let bounds = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
         let grid = SdfGrid::fit(&bounds, 40, 2).unwrap();
         let mut random = Random(1);
@@ -329,7 +341,35 @@ mod tests {
                 if at_side.any() { 1.0 } else { number - 0.5 }
             })
             .collect();
+        (grid, values)
+    }
+
+    #[test]
+    fn noise_has_two_triangles_at_every_edge() {
+        let (grid, values) = noise();
         assert_closed_and_oriented(&mesh(&grid, &values));
+    }
+
+    /// An exact mesh can join any of the sides that the grid leaves unclear.
+    #[test]
+    fn noise_with_joined_sides_has_two_triangles_at_every_edge() {
+        let (grid, values) = noise();
+        let field = Field::new(grid, &values).unwrap();
+        let crossed = crossed_cells(&field);
+        let mut random = Random(2);
+        let mut joined = JoinedSides::default();
+        let mut count = 0;
+        for &(cell, solid) in &crossed {
+            for axis in 0..3 {
+                let is_unclear = unclear_sides(solid) >> upper_side(axis) & 1 == 1;
+                if is_unclear && random.number() < 0.5 {
+                    joined.switch(cell, axis);
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 1000, "only {count} sides were joined");
+        assert_closed_and_oriented(&SurfaceNet::new(&field, &crossed, joined).into_mesh());
     }
 
     /// Two balls that nearly touch have cells that both pass through. Each then has a vertex of its
@@ -346,7 +386,7 @@ mod tests {
             let values = sample(&grid, |p| {
                 (p - middle).length().min((p + middle).length()) - 0.7
             });
-            let net = SurfaceNet::new(&Field::new(grid, &values).unwrap());
+            let net = surface_net(&Field::new(grid, &values).unwrap());
             let sheets = net.sheets.windows(2);
             shared += sheets.filter(|pair| pair[0].cell == pair[1].cell).count();
             assert_closed_and_oriented(&mesh(&grid, &values));
