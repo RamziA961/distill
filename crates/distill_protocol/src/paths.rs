@@ -72,6 +72,7 @@ impl Paths for Command {
                 built_in: _,
                 ready_made: _,
             }
+            | Self::AddModule { name: _, text: _ }
             | Self::SetModule { name: _, text: _ }
             | Self::RenameModule { name: _, to: _ }
             | Self::RemoveModule { name: _ }

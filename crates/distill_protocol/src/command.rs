@@ -197,13 +197,24 @@ pub enum Command {
         /// The WESL script, which defines `fn sdf(p: vec3<f32>, d: f32) -> f32`.
         script: String,
     },
-    /// Adds a module, or replaces its text if there is one with this name. A module holds
-    /// parameters and functions that several steps share. Scripts, and other modules, import from
-    /// it, as in `import object::wheel::{radius, rim};`. Every step that uses it runs again. If it
-    /// does not compile, the error is in the status.
+    /// Adds a module, which holds parameters and functions that several steps share. Scripts, and
+    /// other modules, import from it, as in `import object::wheel::{radius, rim};`. Answers with its
+    /// name. If it does not compile, the error is in the status.
+    AddModule {
+        /// The module's name, which no other module has: lowercase letters, digits and `_`,
+        /// starting with a letter. Words that WGSL reserves, such as `layout` and `shared`, cannot
+        /// be used. By default, `module_N`.
+        #[serde(default)]
+        name: Option<String>,
+        /// The module's WESL text: `override` parameters and functions, without an `sdf`. By
+        /// default, a short explanation and one parameter.
+        #[serde(default)]
+        text: Option<String>,
+    },
+    /// Replaces a module's text. Every step that uses the module runs again. If it does not compile,
+    /// the error is in the status.
     SetModule {
-        /// The module's name: lowercase letters, digits and `_`, starting with a letter. Words that
-        /// WGSL reserves, such as `layout` and `shared`, cannot be used.
+        /// The module's name.
         name: String,
         /// The module's WESL text: `override` parameters and functions, without an `sdf`.
         text: String,
@@ -214,7 +225,7 @@ pub enum Command {
     RenameModule {
         /// The module's name.
         name: String,
-        /// Its new name, which no other module has. The same names are allowed as in set_module.
+        /// Its new name, which no other module has. The same names are allowed as in add_module.
         to: String,
     },
     /// Removes a module. Steps that still import from it no longer compile.
@@ -240,7 +251,8 @@ pub enum Command {
         step: Option<usize>,
     },
     /// Undoes the last change to the steps or modules, whoever made it. That covers adding,
-    /// removing, moving, renaming and switching steps, and editing scripts, modules and values.
+    /// removing, moving, renaming and switching steps, adding, removing and renaming modules, and
+    /// editing scripts, modules and values.
     /// Opening, saving, exporting and choosing what to preview cannot be undone. Answers with the
     /// change that was undone.
     Undo,
@@ -341,6 +353,7 @@ impl CommandKind {
             | Self::SetEnabled
             | Self::RenameStep
             | Self::SetScript
+            | Self::AddModule
             | Self::SetModule
             | Self::RenameModule
             | Self::RemoveModule
@@ -362,6 +375,8 @@ pub enum Outcome {
     Done,
     /// The index of the step that was added.
     Step { step: usize },
+    /// The name of the module that was added.
+    Module { module: String },
     /// Where the object was saved.
     Saved {
         #[serde(serialize_with = "crate::paths::as_text::one")]
@@ -602,6 +617,13 @@ mod tests {
             }
         );
         assert_eq!(
+            read(r#"{"command": "add_module"}"#),
+            Command::AddModule {
+                name: None,
+                text: None,
+            }
+        );
+        assert_eq!(
             read(r#"{"command": "set_module", "name": "wheel", "text": "override r: f32 = 1.0;"}"#),
             Command::SetModule {
                 name: "wheel".into(),
@@ -643,6 +665,8 @@ mod tests {
         let json = |outcome| serde_json::to_string(&outcome).unwrap();
         assert_eq!(json(Outcome::Done), "null");
         assert_eq!(json(Outcome::Step { step: 2 }), r#"{"step":2}"#);
+        let module = "module_1".into();
+        assert_eq!(json(Outcome::Module { module }), r#"{"module":"module_1"}"#);
         assert_eq!(
             json(Outcome::Undone {
                 undone: "Added base".into()

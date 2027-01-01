@@ -46,9 +46,9 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
   start at the `folder` that comes with the request, which `distill call` sets to the one
   you run it in. Without a `folder`, they are refused.
 - Steps are counted from 0.
-- Parameters and functions that several steps share are in modules, which `set_module`,
-  `rename_module` and `remove_module` change. To set a value of one, give `set_value` its
-  `module` instead of a `step`.
+- Parameters and functions that several steps share are in modules, which `add_module`,
+  `set_module`, `rename_module` and `remove_module` change. To set a value of one, give
+  `set_value` its `module` instead of a `step`.
 - A command answers as soon as it is carried out, before the steps have run again. Before
   you look at the model or measure it, wait until the status reports `pipeline.settled`.
 - An export goes on in the background, so that the window does not freeze. `distill call`

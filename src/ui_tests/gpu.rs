@@ -571,7 +571,7 @@ fn steps_share_a_module_that_is_saved_with_the_object() {
         serde_json::json!({ "command": "add_step", "script": script }).to_string()
     };
     let module =
-        r#"{"command": "set_module", "name": "sizes", "text": "override side: f32 = 0.5;"}"#;
+        r#"{"command": "add_module", "name": "sizes", "text": "override side: f32 = 0.5;"}"#;
     let set = r#"{"command": "set_value",
         "values": [{"module": "sizes", "name": "side", "value": 0.4}]}"#;
     let mut app = TestApp::rendering(
