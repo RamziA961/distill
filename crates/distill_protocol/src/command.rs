@@ -109,7 +109,7 @@ pub enum Command {
         /// for parts that have to fit. It only works for an object that starts without a mesh, and
         /// whose steps are all scripts. If one is not, the answer says which. It takes a few
         /// seconds longer. With several steps in a row that read the model at many points, such as
-        /// those that blur, it can take minutes or hours, and you cannot stop it.
+        /// those that blur, it can take minutes or hours. Cancelling the call or its task stops it.
         #[serde(default)]
         // Only developer builds can do this, so other builds do not tell agents about it.
         #[cfg_attr(not(feature = "distill-dev"), schemars(skip))]

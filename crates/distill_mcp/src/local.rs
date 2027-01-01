@@ -5,6 +5,7 @@
 mod client;
 mod launch;
 mod session;
+mod unfinished;
 
 pub use client::{App, CallError};
 pub use session::{Session, TOOL, tool};

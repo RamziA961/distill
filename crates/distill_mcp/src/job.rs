@@ -5,6 +5,7 @@
 
 use std::{
     fs,
+    ops::ControlFlow,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -90,7 +91,8 @@ impl Job {
                     let Some((_, action)) = VIEWS.iter().find(|(name, _)| view == *name) else {
                         return Err(CallError::App(format!("There is no view {view}.")));
                     };
-                    app.start(method::ACTION, json!({ "action": action }), No)?;
+                    let turn = app.start(method::ACTION, json!({ "action": action }), No)?;
+                    app.forget(turn);
                 }
                 (method::CAMERA, No, Answer::Text)
             }
@@ -119,16 +121,23 @@ impl Job {
 
     /// Asks `app`, which is this job's window, how far it has got. If it is not done within `limit`,
     /// this returns what it waits for. Until then, it calls `waiting` again and again with that.
+    /// If `waiting` breaks, this cancels the work and returns.
     pub fn result(
         &self,
         app: &App,
         limit: Option<Duration>,
-        waiting: impl FnMut(&str),
+        waiting: impl FnMut(&str) -> ControlFlow<()>,
     ) -> Result<Called, CallError> {
         Ok(match app.wait(self.work, limit, waiting)? {
             Progress::Waiting(why) => Called::Waiting(why),
             Progress::Done(finished) => Called::Done(self.answer.with(*finished)?),
         })
+    }
+
+    /// Cancels the work in `app`, which is this job's window. It may be too late to stop it, so
+    /// [`Self::result`] says how it ended.
+    pub fn cancel(&self, app: &App) -> Result<(), CallError> {
+        app.cancel(self.work)
     }
 
     /// Removes what the window has written for this job. The result cannot be asked for again.

@@ -64,6 +64,12 @@ pub mod method {
     /// [`crate::Progress`]. If the work failed, the answer is the error. It can be asked again after
     /// the work is done, until the app has done a few hundred other things.
     pub const WORK: &str = "distill/work";
+    /// Cancels work that was started with [`START`]. Takes [`crate::Work`] and answers with nothing.
+    ///
+    /// Work that has not begun yet is dropped. Of the work that has begun, only an export can be
+    /// cancelled, and it may still finish if its files are already being made. To find out how the work
+    /// ended, ask [`WORK`]. It answers with the error [`crate::CANCELLED`] if the work was cancelled.
+    pub const CANCEL: &str = "distill/cancel";
     /// Writes a picture of the window to a PNG. Takes [`crate::ScreenshotParams`] and answers
     /// with [`crate::Screenshot`].
     pub const SCREENSHOT: &str = "distill/screenshot";
@@ -97,6 +103,9 @@ pub const REFUSED: i16 = 2;
 /// The error code for a command that the app cannot carry out until something else is done, such
 /// as the steps or another export. [`method::START`] waits for that by itself.
 pub const NOT_READY: i16 = 3;
+
+/// The error code for work that was cancelled before it was done.
+pub const CANCELLED: i16 = 4;
 
 /// The JSON schema of `T`, with every type it uses written out in place, for clients that need a
 /// schema in one piece.

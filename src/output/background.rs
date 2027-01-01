@@ -14,9 +14,7 @@ use distill_core::TriangleMesh;
 use distill_gpu::PendingSparseRead;
 
 use super::{
-    Copies, ExportRequest, Exported, ReadBack,
-    closing::{Closing, closed_first},
-    export, start_copies, start_export,
+    Copies, ExportRequest, Exported, ReadBack, export, start_copies, start_export, stop::Stop,
 };
 use crate::{error::UserError, files::Writer};
 
@@ -29,12 +27,12 @@ enum Stage<T> {
     /// Reading the result back from the GPU.
     Reading(Copies, Work<T>),
     /// Working on it, such as making and writing the files.
-    Working(Task<T>, Closing),
+    Working(Task<T>, Stop),
 }
 
 /// What to do with the fields once they have been read, or with the error if they could not be.
 type Work<T> = Box<
-    dyn FnOnce(Result<Vec<ReadBack>, UserError>, Closing) -> BoxedFuture<'static, T> + Send + Sync,
+    dyn FnOnce(Result<Vec<ReadBack>, UserError>, Stop) -> BoxedFuture<'static, T> + Send + Sync,
 >;
 
 /// What an export wrote, or why it failed, and the writer, which knows the files it wrote.
@@ -49,17 +47,17 @@ impl<T: Send + 'static> Background<T> {
                 if ready == Ok(false) {
                     return ControlFlow::Continue(Self(Stage::Reading(copies, work)));
                 }
-                let closing = Closing::default();
-                let for_work = closing.clone();
+                let stop = Stop::default();
+                let for_work = stop.clone();
                 let task = AsyncComputeTaskPool::get().spawn(async move {
                     let fields = ready.and_then(|_| copies.read(PendingSparseRead::finish));
                     work(fields, for_work).await
                 });
-                ControlFlow::Continue(Self(Stage::Working(task, closing)))
+                ControlFlow::Continue(Self(Stage::Working(task, stop)))
             }
-            Stage::Working(mut task, closing) => match block_on(poll_once(&mut task)) {
+            Stage::Working(mut task, stop) => match block_on(poll_once(&mut task)) {
                 Some(finished) => ControlFlow::Break(finished),
-                None => ControlFlow::Continue(Self(Stage::Working(task, closing))),
+                None => ControlFlow::Continue(Self(Stage::Working(task, stop))),
             },
         }
     }
@@ -73,10 +71,10 @@ impl Background<Finished> {
         mut writer: Writer,
     ) -> Result<Self, UserError> {
         let (copies, exporting) = start_export(world, request)?;
-        let write: Work<Finished> = Box::new(|fields, closing| {
+        let write: Work<Finished> = Box::new(|fields, stop| {
             Box::pin(async move {
                 let written = match fields {
-                    Ok(fields) => exporting.write(fields, &mut writer, &closing).await,
+                    Ok(fields) => exporting.write(fields, &mut writer, &stop).await,
                     Err(error) => Err(error),
                 };
                 (written, writer)
@@ -85,13 +83,28 @@ impl Background<Finished> {
         Ok(Self(Stage::Reading(copies, write)))
     }
 
+    /// Asks the export to stop, and to end with the error `why`. If it has not begun to make the
+    /// files yet, it ends at once, and this returns the error. Otherwise, this returns the export,
+    /// which may still take a moment to stop, or finish after all. [`Stop`] says when.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn stop(self, why: UserError) -> Result<Self, UserError> {
+        match &self.0 {
+            Stage::Reading(..) => Err(why),
+            Stage::Working(_, stop) => {
+                stop.ask(why);
+                Ok(self)
+            }
+        }
+    }
+
     /// Lets files that are being written finish, which the app does before it closes, and returns
     /// what was written. An export that has not got that far is dropped.
     pub fn finish_writing(self) -> Result<Exported, UserError> {
+        let why = UserError::new("Nothing was exported: distill was closed first.");
         match self.0 {
-            Stage::Reading(..) => Err(closed_first()),
-            Stage::Working(task, closing) => {
-                closing.begin();
+            Stage::Reading(..) => Err(why),
+            Stage::Working(task, stop) => {
+                stop.ask(why);
                 block_on(task).0
             }
         }

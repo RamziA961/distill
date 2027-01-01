@@ -19,7 +19,7 @@
 //!
 //! [`call`] does without MCP: it calls the app once and prints the answer. This is `distill call`.
 
-use std::{process::ExitCode, sync::Arc};
+use std::{ops::ControlFlow, process::ExitCode, sync::Arc};
 
 use distill_local::{
     connection::{WindowId, Windows},
@@ -38,11 +38,16 @@ use rmcp::{
     transport::stdio,
 };
 use serde_json::Value;
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::Notify,
+};
 
 use crate::{
     local::{App, CallError, Session},
     tasks::Tasks,
     updates::Updates,
+    watched::Watched,
 };
 
 mod base64;
@@ -61,6 +66,7 @@ mod tasks;
 mod testing;
 mod tools;
 mod updates;
+mod watched;
 
 /// What the client is told about distill when it connects. It is written for the model that uses
 /// the tools.
@@ -115,7 +121,8 @@ with `view` to see inside, such as a shell's wall. A command that changes the ob
 answers once its change has run, briefly: its outcome, `settled`, `steepness`, and whatever \
 is wrong, such as a failing step, or `warnings` that name the guide to read, which are left out when \
 all is well. `status` gives everything, each step's parameters included. Exports wait for \
-every change before them. Steps are counted from 0. `undo` takes back the last change to \
+every change before them. An export that is still running when your program closes is \
+cancelled. Steps are counted from 0. `undo` takes back the last change to \
 the steps, `redo` puts it back.
 
 Sizes are in model units, the mesh's own: read the model's bounds and the grid's voxel size \
@@ -137,53 +144,55 @@ pub fn serve(library: Library) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let code = runtime.block_on(serve_until_left(library));
+    let (input, output) = stdio();
+    let served = Distill::of_user(library)
+        .and_then(|server| runtime.block_on(serve_until_left(server, input, output)));
     // A tool may still be waiting for the app, which nobody needs any more.
     runtime.shutdown_background();
-    code
-}
-
-// Calls to the app block, so each tool runs on one of tokio's blocking threads. The server can then
-// keep answering in the meantime.
-async fn serve_until_left(library: Library) -> ExitCode {
-    let Some(windows) = Windows::users() else {
-        eprintln!("There is no folder in which to find the windows of distill.");
-        return ExitCode::FAILURE;
-    };
-    let Some(settings) = SettingsFile::users() else {
-        eprintln!("There is no folder in which to find the settings of distill.");
-        return ExitCode::FAILURE;
-    };
-    // Found now, because the program may be replaced by a newer one while this runs.
-    let program = match std::env::current_exe() {
-        Ok(program) => program,
-        Err(error) => {
-            eprintln!("The program of distill was not found: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let session = Session::new(windows, settings, program);
-    let server = match (Distill {
-        library: library.into(),
-        session: session.into(),
-        tasks: tasks(),
-    })
-    .serve(stdio())
-    .await
-    {
-        Ok(server) => server,
-        Err(error) => {
-            eprintln!("The MCP server could not start: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match server.waiting().await {
-        Ok(_) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("The MCP server stopped: {error}");
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("{why}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Serves the agent's program over `input` and `output` until it disconnects. Work that is still
+/// unfinished then is cancelled, because nobody is left to use the result.
+// Calls to the app block, so each tool runs on one of tokio's blocking threads. The server can then
+// keep answering in the meantime.
+async fn serve_until_left(
+    server: Distill,
+    input: impl AsyncRead + Send + Unpin + 'static,
+    output: impl AsyncWrite + Send + Unpin + 'static,
+) -> Result<(), String> {
+    let session = server.session.clone();
+    let cancel_all = move || {
+        let session = session.clone();
+        blocking(move || session.cancel_all())
+    };
+    let left = Arc::new(Notify::new());
+    let input = Watched::new(input, left.clone());
+    let server = (server.serve((input, output)).await)
+        .map_err(|error| format!("The MCP server could not start: {error}"))?;
+    let at_once = tokio::spawn({
+        let (left, cancel_all) = (left.clone(), cancel_all.clone());
+        async move {
+            left.notified().await;
+            cancel_all().await
+        }
+    });
+    let ended = server.waiting().await;
+    // The process exits soon after this function returns, so wait until the cancelling is done. If the
+    // server stopped for another reason, `left` was never notified, and this does it.
+    left.notify_one();
+    _ = at_once.await;
+    // Calls that were still running may have started more work since then.
+    _ = cancel_all().await;
+    ended
+        .map(|_| ())
+        .map_err(|error| format!("The MCP server stopped: {error}"))
 }
 
 /// Where this server keeps its tasks, if it can. Without this, it offers none, and every call waits
@@ -225,7 +234,7 @@ fn answer(app: &App, method: &str, params: Value) -> Result<Value, CallError> {
     match method {
         method::COMMAND => {
             let work = app.start(method, params, WaitForSteps::No)?;
-            match app.wait(work, None, |_| {})? {
+            match app.wait(work, None, |_| ControlFlow::Continue(()))? {
                 Progress::Done(finished) => Ok(finished.answer),
                 Progress::Waiting(why) => Err(CallError::Broken(why)),
             }
@@ -234,19 +243,22 @@ fn answer(app: &App, method: &str, params: Value) -> Result<Value, CallError> {
     }
 }
 
-/// The updates of the call in `context`, as MCP's progress messages. Without a token from the
-/// agent's program, which asks for them, none are sent.
+/// Connects the call in `context` with the tool that answers it. The tool can report its progress to
+/// the agent's program, if that has asked for it by sending a token. It can also find out whether the
+/// program has cancelled the call.
 fn updates(context: RequestContext<RoleServer>) -> Updates {
     let token = context.meta.get_progress_token();
     let runtime = tokio::runtime::Handle::current();
-    Updates::new(move |seconds, waiting_for| {
+    let cancelled = context.ct.clone();
+    let send = move |seconds, waiting_for: &str| {
         if let Some(token) = &token {
             let progress = ProgressNotificationParam::new(token.clone(), seconds)
                 .with_message(waiting_for.to_string());
             // The tool goes on even if nobody hears of it.
             _ = runtime.block_on(context.peer.notify_progress(progress));
         }
-    })
+    };
+    Updates::new(send, move || cancelled.is_cancelled())
 }
 
 /// The server, with what it knows of its agent.
@@ -258,6 +270,22 @@ struct Distill {
 }
 
 impl Distill {
+    /// Creates a server that uses this user's windows and settings.
+    fn of_user(library: Library) -> Result<Self, String> {
+        let windows = Windows::users()
+            .ok_or("There is no folder in which to find the windows of distill.")?;
+        let settings = SettingsFile::users()
+            .ok_or("There is no folder in which to find the settings of distill.")?;
+        // Found now, because the program may be replaced by a newer one while this runs.
+        let program = std::env::current_exe()
+            .map_err(|error| format!("The program of distill was not found: {error}"))?;
+        Ok(Self {
+            library: library.into(),
+            session: Session::new(windows, settings, program).into(),
+            tasks: tasks(),
+        })
+    }
+
     /// The tasks. Only used once rmcp has checked that the server offers them.
     fn tasks(&self) -> Result<Arc<Tasks>, ErrorData> {
         let none = || ErrorData::invalid_params("This server keeps no tasks.", None);
@@ -341,7 +369,8 @@ impl ServerHandler for Distill {
         _: RequestContext<RoleServer>,
     ) -> Result<(), ErrorData> {
         let tasks = self.tasks()?;
-        blocking(move || tasks.cancel(&request.task_id)).await?
+        let session = self.session.clone();
+        blocking(move || tasks.cancel(&session, &request.task_id)).await?
     }
 
     async fn list_resources(

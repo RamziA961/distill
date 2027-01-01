@@ -18,7 +18,9 @@ struct NotReady(Option<&'static str>);
 /// An app with the queue, in which `distill/command` notes its parameters.
 fn app() -> App {
     let mut app = App::new();
-    app.init_resource::<Called>().init_resource::<NotReady>();
+    app.init_resource::<Called>()
+        .init_resource::<NotReady>()
+        .init_resource::<AgentExports>();
     let command =
         |In(request): In<Option<Value>>, not_ready: Res<NotReady>, mut called: ResMut<Called>| {
             let request = request.unwrap();
@@ -71,6 +73,14 @@ fn call_start(app: &mut App, method: &str, params: Value, steps: WaitForSteps) -
 
 fn started(app: &mut App, method: &str, params: Value) -> Work {
     call_start(app, method, params, WaitForSteps::No).unwrap()
+}
+
+fn call_cancel(app: &mut App, work: usize) {
+    let request = json!({ "method": method::CANCEL, "params": { "work": work } });
+    let cancelled = app
+        .world_mut()
+        .run_system_cached_with(cancel, Some(request));
+    cancelled.unwrap().unwrap();
 }
 
 fn asked(app: &mut App, work: usize) -> BrpResult<Progress> {
@@ -251,6 +261,27 @@ fn what_waits_is_refused_once_agents_are_turned_off() {
     assert!(app.world().resource::<Called>().0.is_empty());
 }
 
+/// The work before and after it is still done.
+#[test]
+fn what_has_not_begun_can_be_cancelled() {
+    let mut app = app();
+    for number in 0..3 {
+        started(&mut app, method::COMMAND, json!(number));
+    }
+    app.update();
+    for work in [0, 1, 7] {
+        call_cancel(&mut app, work);
+    }
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<Called>().0, [json!(0), json!(2)]);
+    assert_eq!(done(&mut app, [0, 2]), [true, true], "the first was done");
+    assert_eq!(
+        asked(&mut app, 1).unwrap_err().code,
+        distill_protocol::CANCELLED
+    );
+}
+
 #[test]
 fn old_results_are_forgotten() {
     let mut app = app();
@@ -266,7 +297,7 @@ fn old_results_are_forgotten() {
 #[test]
 fn only_distills_other_methods_can_be_started() {
     let mut app = app();
-    for method in ["world.query", method::START, method::WORK] {
+    for method in ["world.query", method::START, method::WORK, method::CANCEL] {
         assert!(
             call_start(&mut app, method, json!({}), WaitForSteps::No).is_err(),
             "{method}"

@@ -7,7 +7,8 @@ use std::{
 
 use distill_local::{connection::Windows, server::serve, settings::SettingsFile};
 use distill_protocol::{
-    Answer, Finished, Library, Progress, Refusal, Request, StartParams, Status, Work, method,
+    Answer, CANCELLED, Finished, Library, Progress, Refusal, Request, StartParams, Status, Work,
+    method,
 };
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
@@ -25,9 +26,9 @@ pub fn session(test: &str, answer: impl Fn(Request) -> Answer + Send + Sync + 's
     Session::new(windows, settings, "/nowhere/distill".into())
 }
 
-/// The session of an agent, with only a window that is done with all its work once `time` has passed
-/// since the first was started. `started`
-/// is called with what the work is, and returns what the window answers in the end.
+/// The session of an agent, with a single window. All its work is done once `time` has passed since the
+/// first was started, except for work that was cancelled before. `started` is called with each piece of
+/// work, and returns what the window answers in the end.
 pub fn working(
     test: &str,
     time: Duration,
@@ -35,6 +36,7 @@ pub fn working(
 ) -> Session {
     let begun = OnceLock::new();
     let finished = Mutex::new(Vec::new());
+    let cancelled = Mutex::new(Vec::new());
     session(test, move |request| {
         let params = request.params.unwrap_or_default();
         let mut finished = finished.lock().unwrap();
@@ -45,6 +47,14 @@ pub fn working(
                 finished.push(started(serde_json::from_value(params).unwrap()));
                 Answer::Result(json!(Work { work }))
             }
+            method::CANCEL => {
+                cancelled.lock().unwrap().push(params);
+                Answer::Result(Value::Null)
+            }
+            method::WORK if cancelled.lock().unwrap().contains(&params) => Answer::Error(Refusal {
+                code: CANCELLED,
+                message: "It was cancelled.".into(),
+            }),
             method::WORK if begun.get().is_none_or(|begun| begun.elapsed() < time) => {
                 Answer::Result(json!(Progress::Waiting("Exporting".into())))
             }

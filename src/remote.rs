@@ -7,8 +7,8 @@
 //!
 //! - `command` carries out a [`Command`]. `action` triggers a keymap action, as its key or button
 //!   would.
-//! - `start` has another method called when its turn comes, and `work` says how far that has got. See
-//!   [`work`].
+//! - `start` has another method called when its turn comes, and `work` says how far that has got.
+//!   `cancel` cancels it. See [`work`].
 //! - `status`, `measure` and `library` answer questions about the open object, its field, and the
 //!   modules that scripts can import.
 //! - `render` and `screenshot` write a PNG, either of the model alone or of the whole window. The
@@ -28,8 +28,8 @@ use bevy::{
 use bevy_remote::{BrpError, BrpResult, RemotePlugin, error_codes};
 use distill_local::{connection::Windows, settings::SettingsFile};
 use distill_protocol::{
-    COMMAND_FAILED, CameraParams, CameraState, Command, NOT_READY, Paths, REFUSED, Request,
-    Screenshot, ScreenshotParams, method,
+    CANCELLED, COMMAND_FAILED, CameraParams, CameraState, Command, NOT_READY, Paths, REFUSED,
+    Request, Screenshot, ScreenshotParams, method,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,7 +37,7 @@ use serde_json::{Value, json};
 use crate::{
     action::Action,
     command,
-    error::UserError,
+    error::{ErrorKind, UserError},
     object::Actor,
     output::new_output_dir,
     view::camera::{MainCamera, orbit::OrbitCamera},
@@ -85,6 +85,7 @@ impl Plugin for DistillRemotePlugin {
                 .with_method_main(method::COMMAND, command)
                 .with_method_main(method::START, work::start)
                 .with_method_main(method::WORK, work::progress)
+                .with_method_main(method::CANCEL, work::cancel)
                 .with_method_main(method::ACTION, action)
                 .with_method_main(method::CAMERA, camera)
                 .with_method_main(method::RENDER, render::render)
@@ -150,9 +151,10 @@ fn refused(message: &str) -> BrpError {
 /// The error for a command that failed.
 fn failed(error: &UserError) -> BrpError {
     BrpError {
-        code: match error.is_not_ready() {
-            true => NOT_READY,
-            false => COMMAND_FAILED,
+        code: match error.kind() {
+            ErrorKind::Failed => COMMAND_FAILED,
+            ErrorKind::NotReady => NOT_READY,
+            ErrorKind::Cancelled => CANCELLED,
         },
         message: error.to_string(),
         data: None,

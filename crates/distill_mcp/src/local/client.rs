@@ -2,6 +2,7 @@
 
 use std::{
     env, io,
+    ops::ControlFlow,
     path::PathBuf,
     thread,
     time::{Duration, Instant},
@@ -11,13 +12,21 @@ use distill_local::{
     connection::{WindowId, Windows},
     settings::AGENTS_OFF,
 };
-use distill_protocol::{Answer, Progress, Request, StartParams, WaitForSteps, Work, method};
+use distill_protocol::{
+    Answer, CANCELLED, Progress, Request, StartParams, WaitForSteps, Work, method,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+
+use super::unfinished::Unfinished;
 
 /// How long to wait for an answer. The app answers in its next frame, which can take long while the
 /// computer is busy.
 const PATIENCE: Duration = Duration::from_secs(120);
+
+/// How long to wait when a missing answer does no harm, because the question can be asked again or the
+/// answer is not needed.
+const SHORT_PATIENCE: Duration = Duration::from_secs(2);
 
 /// How long to wait before asking again whether work is done.
 const ASK_AGAIN: Duration = Duration::from_millis(50);
@@ -63,6 +72,12 @@ pub enum CallError {
     /// The app answered with an error, such as a command it could not carry out.
     #[error("{0}")]
     App(String),
+    /// The work was cancelled before it was done.
+    #[error("{0}")]
+    Cancelled(String),
+    /// The window did not answer in time. It has received the request and may still carry it out.
+    #[error("The distill window is too busy to answer.")]
+    Busy,
     /// The answer could not be read.
     #[error("The app's answer could not be read: {0}")]
     Broken(String),
@@ -70,7 +85,10 @@ pub enum CallError {
 
 impl From<io::Error> for CallError {
     fn from(error: io::Error) -> Self {
-        Self::Broken(error.to_string())
+        match error.kind() {
+            io::ErrorKind::TimedOut => Self::Busy,
+            _ => Self::Broken(error.to_string()),
+        }
     }
 }
 
@@ -80,6 +98,8 @@ impl From<io::Error> for CallError {
 pub struct App {
     pub(super) windows: Windows,
     pub(super) window: WindowId,
+    /// The work that was started here and has not ended yet.
+    pub(super) unfinished: Unfinished,
 }
 
 impl App {
@@ -87,7 +107,11 @@ impl App {
     pub fn find(asked: Option<WindowId>) -> Result<Self, CallError> {
         let windows = Windows::users().ok_or(CallError::NotRunning)?;
         let window = choose(asked, &windows.open()?)?;
-        Ok(Self { windows, window })
+        Ok(Self {
+            windows,
+            window,
+            unfinished: Unfinished::default(),
+        })
     }
 
     /// Which window this is.
@@ -113,33 +137,72 @@ impl App {
         params: Value,
         steps: WaitForSteps,
     ) -> Result<Work, CallError> {
-        self.ask(
-            method::START,
-            StartParams {
-                method: method.into(),
-                params: Some(params),
-                steps,
-            },
-        )
+        let params = StartParams {
+            method: method.into(),
+            params: Some(params),
+            steps,
+        };
+        let work = self.ask(PATIENCE, method::START, params)?;
+        self.unfinished.add(self.window, work);
+        Ok(work)
     }
 
-    /// Waits until `work` is done, for at most `limit`, and returns how far it has got. Without a
-    /// limit, it is done. Meanwhile, this calls `waiting` again and again with what the work waits
-    /// for.
+    /// Asks the window to cancel `work`. It may be too late to stop it, so [`Self::wait`] says how it
+    /// ended. This only fails if the window cannot be reached.
+    pub fn cancel(&self, work: Work) -> Result<(), CallError> {
+        match self.ask(SHORT_PATIENCE, method::CANCEL, work) {
+            // A busy window has received the request, and cancels the work once its frame is done.
+            Ok(()) | Err(CallError::Busy) => {
+                self.forget(work);
+                Ok(())
+            }
+            Err(failure) => Err(failure),
+        }
+    }
+
+    /// Removes `work` from the list of unfinished work, so that it is not cancelled when the agent
+    /// leaves.
+    pub fn forget(&self, work: Work) {
+        self.unfinished.remove(self.window, work);
+    }
+
+    /// Waits until `work` is done and returns its result. If that takes longer than `limit`, this
+    /// returns what the work is waiting for instead.
+    ///
+    /// While it waits, it calls `waiting` again and again with what the work is waiting for. If
+    /// `waiting` breaks, this cancels the work and returns.
     pub fn wait(
         &self,
         work: Work,
         limit: Option<Duration>,
-        mut waiting: impl FnMut(&str),
+        mut waiting: impl FnMut(&str) -> ControlFlow<()>,
     ) -> Result<Progress, CallError> {
         let started = Instant::now();
         loop {
-            let progress = self.ask(method::WORK, work)?;
-            match &progress {
-                Progress::Waiting(why) if limit.is_none_or(|limit| started.elapsed() < limit) => {
-                    waiting(why);
+            let left = limit.map(|limit| limit.saturating_sub(started.elapsed()));
+            let patience = left.map_or(PATIENCE, |left| left.max(SHORT_PATIENCE));
+            let progress = match self.ask(patience, method::WORK, work) {
+                // With a limit, the caller can ask again later.
+                Err(busy @ CallError::Busy) if limit.is_some() => {
+                    Ok(Progress::Waiting(busy.to_string()))
                 }
-                _ => return Ok(progress),
+                progress => progress,
+            };
+            let why = match &progress {
+                Ok(Progress::Waiting(why)) => why.clone(),
+                // The window may still be doing the work, so it stays on the list.
+                Err(failure @ (CallError::Busy | CallError::Broken(_))) => failure.to_string(),
+                _ => {
+                    self.forget(work);
+                    return progress;
+                }
+            };
+            if waiting(&why).is_break() {
+                self.cancel(work)?;
+                return Err(CallError::Cancelled("The call was cancelled.".into()));
+            }
+            if left.is_some_and(|left| left.is_zero()) || progress.is_err() {
+                return progress;
             }
             thread::sleep(ASK_AGAIN);
         }
@@ -148,10 +211,11 @@ impl App {
     /// Calls `method`, with its own types for the parameters and the answer.
     fn ask<T: DeserializeOwned>(
         &self,
+        patience: Duration,
         method: &str,
         params: impl Serialize,
     ) -> Result<T, CallError> {
-        let answer = self.call(method, json!(params))?;
+        let answer = self.call_within(patience, method, json!(params))?;
         serde_json::from_value(answer).map_err(|error| CallError::Broken(error.to_string()))
     }
 
@@ -170,6 +234,9 @@ impl App {
         let connection = self.windows.connect(self.window)?;
         match connection.call(request, patience)? {
             Answer::Result(result) => Ok(result),
+            Answer::Error(error) if error.code == CANCELLED => {
+                Err(CallError::Cancelled(error.message))
+            }
             Answer::Error(error) => Err(CallError::App(error.message)),
         }
     }

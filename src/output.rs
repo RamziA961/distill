@@ -25,19 +25,19 @@ use crate::{
 };
 
 mod background;
-mod closing;
 mod export;
 mod for_agents;
 pub mod snapshot;
+mod stop;
 pub mod units;
 
 pub use background::{Background, Finished};
-use closing::Closing;
 pub use export::{check_mesh, not_solid};
 #[cfg(not(target_family = "wasm"))]
 pub use for_agents::AgentExports;
 pub use for_agents::{AgentExportsPlugin, start_for_agent};
 use snapshot::SlicesIn;
+use stop::Stop;
 use units::MeshUnits;
 
 /// Whether meshes with sharp edges are offered. They do not work for every object yet, so only
@@ -249,7 +249,7 @@ pub fn export(world: &mut World, request: ExportRequest) -> Result<Exported, Use
     let (copies, exporting) = start_export(world, request)?;
     let device = world.resource::<RenderDevice>().wgpu_device();
     let fields = copies.read(|copy| copy.wait(device))?;
-    block_on(exporting.write(fields, &mut Writer::of_user(), &Closing::default()))
+    block_on(exporting.write(fields, &mut Writer::of_user(), &Stop::default()))
 }
 
 impl Copies {
@@ -316,7 +316,7 @@ impl Exporting {
         self,
         fields: Vec<ReadBack>,
         writer: &mut Writer,
-        closing: &Closing,
+        stop: &Stop,
     ) -> Result<Exported, UserError> {
         let Self {
             request: ExportRequest { dir, name, kind },
@@ -333,7 +333,7 @@ impl Exporting {
             } => {
                 let units = MeshUnits::new(format, model_unit);
                 let folder = output_dir(dir, "export")?;
-                export::write_meshes(&folder, writer, format, units, fields, closing).await
+                export::write_meshes(&folder, writer, format, units, fields, stop).await
             }
             ExportKind::Slices(kind, written_as) => {
                 let folder = output_dir(dir, "snapshot")?;
