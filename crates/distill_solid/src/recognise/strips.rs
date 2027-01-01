@@ -54,7 +54,7 @@ impl Draft<'_> {
                 .abs();
             // Nearer to the border, the distance is too small to say how the model bends. What is
             // still on the surface is at an edge, where it is unclear which way the model faces.
-            if far < self.samples.voxel || off <= hidden {
+            if far < self.samples.net.voxel || off <= hidden {
                 continue;
             }
             let change = 2.0 * off / (far * far);

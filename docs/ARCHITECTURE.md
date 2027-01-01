@@ -14,6 +14,7 @@ is:
 | [Pipelines](architecture/PIPELINES.md) | Scripts, and running the steps over the field. |
 | [Exact meshes](architecture/EXACT_MESHES.md) | Exporting a mesh with sharp edges, by asking the steps for distances between the voxels. |
 | [Flat and round faces](architecture/FACES.md) | Finding the planes, cylinders and other simple surfaces that a model is made of. |
+| [Solids and STEP files](architecture/SOLIDS.md) | Building a solid from those faces, comparing it with the model, and writing it for CAD programs. |
 | [Preview](architecture/PREVIEW.md) | Drawing the field, cutting it and measuring it in the 3D view. |
 | [App](architecture/APP.md) | The open object, commands, the editor, exports, the command line, the control server and the MCP server. |
 | [File formats](architecture/FILE_FORMATS.md) | How saved files can change, and how old ones are brought up to date. |
@@ -102,7 +103,7 @@ flowchart TD
     app --> script
     gpu --> script
     script --> core
-    solid["distill_solid<br/>flat and round faces; no GPU"] --> core
+    solid["distill_solid<br/>faces, solids, STEP files; no GPU"] --> core
     bevy --> core["distill_core<br/>meshes, fields, objects; no GPU"]
     gpu --> core
     app --> core
@@ -131,7 +132,7 @@ flowchart TD
 | `crates/distill_script` | The language of the steps, which needs no GPU: compiling scripts and modules, their parameters, changing values and names in their text, and the library of shaders that they import from. The GPU passes and the preview use that library too. |
 | `crates/distill_format` | The versions of the files that distill saves, and how old ones are brought up to date. |
 | `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and measuring a field. |
-| `crates/distill_solid` | Finding the flat and round faces of a model, as CAD programs need them. It is a crate of its own because only this needs a library for matrices. The app does not use it yet. |
+| `crates/distill_solid` | Finding the flat and round faces of a model, building a solid from them, and writing it as a STEP file for CAD programs. It is a crate of its own because only this needs a library for matrices. The app does not use it yet. |
 | `crates/distill_build` | What the crates' build scripts share, such as making a page of the Rust docs from each shader. It is not part of the app. |
 | `crates/distill_protocol` | The types for what the running app can be asked and what it answers, each with a JSON schema. |
 | `crates/distill_settings` | What the user can set, the defaults, and how the settings are written. Each place where they can be kept is a `SettingsPlace`: a file, or a browser's storage for the website. |

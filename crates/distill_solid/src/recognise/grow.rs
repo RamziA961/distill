@@ -165,7 +165,7 @@ impl Draft<'_> {
         within: f64,
     ) -> Option<(Surface, Vec<u32>)> {
         let mut samples = patch.to_vec();
-        let mut reach = 3.0 * self.samples.voxel;
+        let mut reach = 3.0 * self.samples.net.voxel;
         let mut last_rounds = 0;
         while last_rounds < LAST_ROUNDS {
             let points = self.samples.some_points(&samples);
@@ -215,7 +215,7 @@ impl Draft<'_> {
         let far = (samples.iter())
             .map(|sample| self.samples.points[*sample as usize].distance(from))
             .fold(0.0, f64::max);
-        far + 2.0 * self.samples.voxel
+        far + 2.0 * self.samples.net.voxel
     }
 
     /// The samples without a face that lie on `surface` and are connected to `seed`. They are no

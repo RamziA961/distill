@@ -2845,6 +2845,7 @@ dependencies = [
  "glam 0.33.12",
  "nalgebra",
  "rustc-hash 2.1.5",
+ "thiserror 2.0.27",
 ]
 
 [[package]]

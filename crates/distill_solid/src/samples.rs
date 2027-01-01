@@ -5,9 +5,11 @@
 
 use std::collections::VecDeque;
 
-use distill_core::{Distances, Probe, TriangleMesh};
+use distill_core::{Distances, Probe};
 use glam::{DVec3, Vec3};
 use rustc_hash::FxHashSet;
+
+use crate::net::Net;
 
 /// How far past a border something is looked at, in voxels.
 const PAST_BORDER: f64 = 2.5;
@@ -24,26 +26,22 @@ pub(crate) const SMOOTH: f64 = 0.97;
 
 /// The samples of a model. Each has a number, which is that of its triangle.
 pub(crate) struct Samples {
+    pub net: Net,
     pub points: Vec<DVec3>,
     /// The way the surface faces, out of the solid. It is zero where that is unclear.
     pub normals: Vec<DVec3>,
     pub areas: Vec<f64>,
-    /// The samples across each side of the triangle.
-    pub beside: Vec<[Option<u32>; 3]>,
-    pub voxel: f64,
+
     /// How far a sample can be from the surface that it lies on, as no number is exact.
     pub precision: f64,
 }
 
 impl Samples {
-    /// Takes them from `mesh`, whose triangles are about as large as `voxel`.
-    pub async fn take<S: Distances>(
-        mesh: &TriangleMesh,
-        voxel: f32,
-        surface: &mut S,
-    ) -> Result<Self, S::Error> {
+    /// Takes one from each triangle of `net`.
+    pub async fn take<S: Distances>(net: Net, surface: &mut S) -> Result<Self, S::Error> {
+        let voxel = net.voxel as f32;
         let mut probe = Probe::new(surface, voxel);
-        let middles = mesh.iter_triangles().map(|t| t.centroid()).collect();
+        let middles = net.mesh.iter_triangles().map(|t| t.centroid()).collect();
         let mut points = probe.onto_surface(middles).await?;
         let slopes = probe.slopes(&points).await?;
         // Where the field changes slowly, a small value can still be far from the surface. The slope
@@ -62,18 +60,17 @@ impl Samples {
             .iter()
             .map(|p| p.abs().max_element())
             .fold(0.0, f32::max);
-        let voxel = f64::from(voxel);
         Ok(Self {
             points: points.into_iter().map(Vec3::as_dvec3).collect(),
             normals,
-            areas: (mesh.iter_triangles())
+            areas: (net.mesh.iter_triangles())
                 .map(|t| f64::from(t.area_normal().length()))
                 .collect(),
-            beside: mesh.neighbours(),
-            voxel,
+
             // A script adds and multiplies positions many times, and each time rounds the result.
-            precision: 2.0 * f64::from(Probe::<S>::SETTLED) * voxel
+            precision: 2.0 * f64::from(Probe::<S>::SETTLED) * net.voxel
                 + 8.0 * f64::from(f32::EPSILON * furthest),
+            net,
         })
     }
 
@@ -89,7 +86,7 @@ impl Samples {
 
     /// The samples next to `sample`.
     pub fn next_to(&self, sample: u32) -> impl Iterator<Item = u32> + use<> {
-        self.beside[sample as usize].into_iter().flatten()
+        self.net.next_to(sample)
     }
 
     /// Whether the surface goes from one sample to the other without an edge.
@@ -133,17 +130,17 @@ impl Samples {
         found
     }
 
-    /// The samples around `sample` that are no further than `reach` from it, also over an edge.
+    /// The samples around `sample` that are no further than `reach` from it, also over an edge, and
+    /// those right beside them. Some triangles are so large that there would be none otherwise.
     pub fn near(&self, sample: u32, reach: f64) -> Vec<u32> {
         let from = self.points[sample as usize];
         let mut seen = FxHashSet::from_iter([sample]);
         let mut found = vec![sample];
         let mut next = 0;
         while next < found.len() {
-            for beside in self.next_to(found[next]) {
-                if self.points[beside as usize].distance(from) <= reach && seen.insert(beside) {
-                    found.push(beside);
-                }
+            let sample = found[next];
+            if self.points[sample as usize].distance(from) <= reach {
+                found.extend(self.next_to(sample).filter(|beside| seen.insert(*beside)));
             }
             next += 1;
         }
@@ -164,7 +161,7 @@ impl Samples {
                 continue;
             }
             let far = self.points[sample as usize].distance(self.points[border as usize]);
-            if far > PAST_BORDER * self.voxel {
+            if far > PAST_BORDER * self.net.voxel {
                 continue;
             }
             found.push((sample, far));

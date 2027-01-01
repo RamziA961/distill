@@ -27,6 +27,18 @@ pub trait Distances {
     async fn at(&mut self, points: &[Vec3]) -> Result<Vec<f32>, Self::Error>;
 }
 
+/// How the distance changes along a line through a point. Beside an edge, it can change in one way
+/// before the point and in another after it.
+#[derive(Clone, Copy, Debug)]
+pub struct Change {
+    /// The distance at the point.
+    pub here: f32,
+    /// How fast it changes on the way to the point, which is 1 along the slope of a true distance.
+    pub before: f32,
+    /// The same, going on from the point.
+    pub after: f32,
+}
+
 /// Asks a surface for more than distances: which way it faces, and where its nearest point is.
 pub struct Probe<'a, S> {
     surface: &'a mut S,
@@ -52,6 +64,27 @@ impl<'a, S: Distances> Probe<'a, S> {
     /// If the surface cannot give a distance. This is so for the other questions too.
     pub async fn distances(&mut self, points: &[Vec3]) -> Result<Vec<f32>, S::Error> {
         self.surface.at(points).await
+    }
+
+    /// The distance at each of `points`, and how it changes there along a direction. Each point
+    /// comes with its own direction, which has a length of 1.
+    ///
+    /// # Errors
+    ///
+    /// If the surface cannot give a distance.
+    pub async fn across(&mut self, points: &[(Vec3, Vec3)]) -> Result<Vec<Change>, S::Error> {
+        let reach = SLOPE_REACH * self.voxel;
+        let asked: Vec<Vec3> = (points.iter())
+            .flat_map(|(at, along)| [*at, *at - reach * *along, *at + reach * *along])
+            .collect();
+        let distances = self.distances(&asked).await?;
+        Ok((distances.as_chunks().0.iter())
+            .map(|[here, before, after]| Change {
+                here: *here,
+                before: (here - before) / reach,
+                after: (after - here) / reach,
+            })
+            .collect())
     }
 
     /// How the distance changes at each of `points` along each axis. It points out of the solid,

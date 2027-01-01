@@ -102,9 +102,9 @@ mod tree;
 mod work_box;
 
 pub use bvh::{Bvh, BvhError, GpuBoundary, GpuDipole, GpuTriangle};
-pub use distances::{Distances, Probe};
+pub use distances::{Change, Distances, Probe};
 pub use field::{Field, Hit, Hits};
-pub use geometry::{Aabb, Triangle};
+pub use geometry::{Aabb, Triangle, volume_inside};
 pub use grid::{GridError, MAX_AXIS_VOXELS, SdfGrid};
 pub use mesh::{MeshCheck, ReadMeshError, TriangleMesh};
 pub use model_unit::{LengthUnit, ModelUnit, ModelUnitError};

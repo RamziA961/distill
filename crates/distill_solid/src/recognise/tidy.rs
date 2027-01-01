@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use rustc_hash::FxHashSet;
 
-use super::draft::{Draft, connected};
+use super::draft::Draft;
 use crate::surface::{Axis, Fit, Kind, Surface};
 
 /// How much larger a face has to be to know better where the axis is.
@@ -128,7 +128,11 @@ impl Draft<'_> {
     /// further than `within` from those faces. Otherwise something else is there.
     pub(super) fn fill_holes(&mut self, within: f64) {
         let mut changed = vec![false; self.list.len()];
-        for hole in connected(self.samples, &self.of) {
+        for hole in self
+            .samples
+            .net
+            .groups(|sample| Some(self.of[sample as usize]))
+        {
             if self.of[hole[0] as usize].is_some() {
                 continue;
             }

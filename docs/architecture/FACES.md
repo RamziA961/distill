@@ -5,7 +5,7 @@ This page explains how the flat and round faces of a model are found. It is part
 
 A CAD program needs to know that a hole is a cylinder, and not thousands of triangles.
 `distill_solid` finds the planes, cylinders, cones, spheres and tori that a model is made
-of. The app does not use it yet.
+of. [Solids](SOLIDS.md) are built from them. The app does not use it yet.
 
 ```mermaid
 flowchart LR
@@ -33,6 +33,11 @@ flowchart LR
   radius of 6.0000002 becomes 6 if that fits as well.
 - **Large faces help small ones.** A narrow bevel says little about its own axis, so the
   axes of larger faces are tried on it.
+- **Faces meet by growing towards each other.** The mesh is a little rough at the edges, so
+  a triangle there says little about its face. Each face keeps only the triangles that are
+  clearly its own, and grows from those until it meets the others. Rounding can also make
+  the mesh cut off an edge by a few thousandths of a voxel, which looks like a tiny bevel.
+  That has no triangle of its own, so the faces beside it take it over.
 - **A face needs enough voxels.** The round corner of a box is found if its radius is about
   four voxels or more. Smaller ones are usually reported as not recognised, and a higher
   resolution helps.
@@ -47,6 +52,6 @@ CAD programs build on these faces, so a wrong one is worse than a missing one.
   recognised. The limit between the two was measured on a few parts, so a strip could still
   pass for a face. Each face therefore says how far off it is.
 - **Nothing is given to a face only because it is left over.** A triangle across an edge
-  lies on neither face exactly. It goes to one of them only if it is close to both. Anything
-  else that is left is reported, even a bump of a few triangles in the middle of a flat
-  side.
+  lies on neither face exactly. It goes to one of them only if it is close to both, or lies
+  exactly on one. Anything else that is left is reported, even a bump of a few triangles in
+  the middle of a flat side.

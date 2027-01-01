@@ -185,6 +185,21 @@ impl Triangle {
     }
 }
 
+/// The volume that closed triangles enclose. It is positive when they face outward.
+pub fn volume_inside(triangles: impl IntoIterator<Item = Triangle>) -> f64 {
+    let mut triangles = triangles.into_iter().peekable();
+    // Far from the origin, rounding would hide the volume of something small. So it is measured from
+    // a point that is close, and not in an `f32`.
+    let from = (triangles.peek()).map_or(Vec3::ZERO, |triangle| triangle.a);
+    triangles
+        .map(|triangle| {
+            let [a, b, c] = [triangle.a, triangle.b, triangle.c]
+                .map(|corner| corner.as_dvec3() - from.as_dvec3());
+            a.dot(b.cross(c)) / 6.0
+        })
+        .sum()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +275,14 @@ mod tests {
         let b = Aabb::EMPTY.grow(Vec3::ONE);
         assert!(!b.is_empty());
         assert_eq!(b, Aabb::new(Vec3::ONE, Vec3::ONE));
+    }
+
+    #[test]
+    fn the_volume_does_not_depend_on_where_a_mesh_is() {
+        let far = Vec3::new(5000.0, -3500.0, 6500.0);
+        let corners = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].map(|corner| far + corner);
+        let sides = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+        let triangles = sides.map(|[a, b, c]| Triangle::new(corners[a], corners[b], corners[c]));
+        assert!((volume_inside(triangles) - 1.0 / 6.0).abs() < 1e-9);
     }
 }

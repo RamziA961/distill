@@ -16,7 +16,7 @@ fn it_does_not_matter_how_large_a_model_is() {
     for size in [1e-4, 0.03, 30.0, 1000.0] {
         // A radius that is not round has to stay as it is.
         let sized = |p: Vec3| size * block_with_hole(6.137, p / size);
-        let faces = faces_within(24.0 * size, sized);
+        let faces = faces_in(cube(24.0 * size), sized);
         assert_eq!(kinds(&faces), [6, 0, 1, 1, 0], "at {size} times the size");
         assert!(faces.unrecognised().is_empty());
         let size = f64::from(size);
@@ -39,8 +39,7 @@ fn a_model_can_be_far_from_the_origin() {
     let middle = Vec3::new(900.0, -700.0, 400.0);
     let moved = |p: Vec3| block(p - middle);
     let bounds = Aabb::new(middle - 24.0, middle + 24.0);
-    let (mesh, voxel) = mesh_in(bounds, moved);
-    let Ok(faces) = block_on(recognise(&mesh, voxel, &mut Formula(moved)));
+    let faces = faces_in(bounds, moved);
     assert_eq!(kinds(&faces), [6, 0, 1, 1, 0]);
 }
 
