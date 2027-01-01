@@ -33,6 +33,10 @@ fn words(kind: Kind) -> (&'static str, &'static str) {
             "Turned edges",
             "Edges between two triangles of which one faces inwards",
         ),
+        Kind::Crossing => (
+            "Crossings",
+            "Triangles that cut through each other, which CAD programs can refuse",
+        ),
         Kind::Fold => (
             "Folds",
             "Neighbouring triangles that lie on each other, like folded paper",

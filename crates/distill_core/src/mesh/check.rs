@@ -4,9 +4,10 @@ use glam::Vec3;
 
 use super::{
     TriangleMesh,
+    crossings::crossings,
     sides::{Side, sides_of},
 };
-use crate::{groups::Groups, parallel};
+use crate::{geometry::rounding, groups::Groups, parallel};
 
 /// How far two neighbouring triangles have to turn away from each other to count as a fold: this is
 /// the cosine of the angle between their normals, and stands for about 154 degrees. A solid can have
@@ -36,6 +37,11 @@ pub struct MeshCheck {
     pub crowded_edges: Vec<[u32; 2]>,
     /// Edges between two triangles of which one faces into the solid.
     pub turned_edges: Vec<[u32; 2]>,
+    /// Pairs of triangles that cut through each other, so that the surface is on both sides of itself.
+    /// Parts that only touch have none. A pair is missed if a corner of the one lies exactly in the
+    /// plane of the other where they meet, as it then only touches it, and the next triangle goes on
+    /// from there.
+    pub crossings: Vec<[u32; 2]>,
     /// How many separate parts the mesh has. This is not a problem in itself.
     pub parts: usize,
 }
@@ -44,16 +50,28 @@ impl MeshCheck {
     /// Checks `mesh`.
     pub fn of(mesh: &TriangleMesh) -> Self {
         let count = mesh.triangles.len() as u32;
-        let (mut check, facing) = parallel::both(
-            || Self {
-                parts: parts(mesh),
-                ..Self::default()
-            },
+        let (parts, facing) = parallel::both(
+            || parts(mesh),
             || parallel::each(count, |triangle| Facing::of(mesh, triangle)),
         );
-        check.slivers = (0..count)
-            .filter(|&triangle| facing[triangle as usize].is_sliver)
-            .collect();
+        let (of_neighbours, crossings) =
+            parallel::both(|| Self::of_neighbours(mesh, &facing), || crossings(mesh));
+        Self {
+            crossings,
+            parts,
+            ..of_neighbours
+        }
+    }
+
+    /// Checks each triangle of `mesh` by itself and with its neighbours, which finds everything but
+    /// the crossings and the parts. `facing` has an entry for each triangle.
+    fn of_neighbours(mesh: &TriangleMesh, facing: &[Facing]) -> Self {
+        let count = mesh.triangles.len() as u32;
+        let slivers = (0..count).filter(|&triangle| facing[triangle as usize].is_sliver);
+        let mut check = Self {
+            slivers: slivers.collect(),
+            ..Self::default()
+        };
 
         let mut sides = sides_of(mesh, 0..count);
         sides.sort_unstable();
@@ -80,7 +98,7 @@ impl MeshCheck {
     /// Whether the mesh encloses a solid, so that it is clear everywhere what is inside.
     pub fn is_solid(&self) -> bool {
         let edges = [&self.open_edges, &self.crowded_edges, &self.turned_edges];
-        edges.iter().all(|edges| edges.is_empty())
+        edges.iter().all(|edges| edges.is_empty()) && self.crossings.is_empty()
     }
 }
 
@@ -103,11 +121,8 @@ impl Facing {
         let sides = [t.a.distance(t.b), t.b.distance(t.c), t.c.distance(t.a)];
         let longest = sides.into_iter().fold(0.0, f32::max);
         let height = 2.0 * normal.length() / longest.max(f32::MIN_POSITIVE);
-        // Further from the origin, a float can only place a corner more roughly.
-        let furthest = [t.a, t.b, t.c].map(|corner| corner.abs().max_element());
-        let rounding = 2.0 * f32::EPSILON * furthest.into_iter().fold(0.0, f32::max);
         Self {
-            normal: match height > rounding {
+            normal: match height > rounding([t.a, t.b, t.c]) {
                 true => normal.normalize_or_zero(),
                 false => Vec3::ZERO,
             },
@@ -133,6 +148,8 @@ fn parts(mesh: &TriangleMesh) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use glam::Quat;
+
     use super::*;
 
     /// A cube from `low`, with sides of 1.
@@ -220,6 +237,50 @@ mod tests {
         let check = MeshCheck::of(&mesh);
         assert_eq!(check.crowded_edges, [[3, 7]]);
         assert_eq!(check.parts, 1);
+    }
+
+    /// A cube and another one from `low`, turned together by `turn`.
+    fn two_cubes(low: Vec3, turn: Quat) -> TriangleMesh {
+        let mut mesh = cube(Vec3::ZERO);
+        let other = cube(low);
+        mesh.positions.extend(other.positions);
+        let moved = (other.triangles.iter()).map(|triangle| triangle.map(|corner| corner + 8));
+        mesh.triangles.extend(moved);
+        for position in &mut mesh.positions {
+            *position = turn * *position + 3.0 * Vec3::ONE;
+        }
+        mesh
+    }
+
+    #[test]
+    fn cubes_that_reach_into_each_other_cross() {
+        for low in [[0.5, 0.6, 0.7], [0.5, 0.5, 0.5], [0.9, 0.0, 0.3]] {
+            let check = MeshCheck::of(&two_cubes(low.into(), Quat::IDENTITY));
+            assert!(
+                !check.crossings.is_empty() && !check.is_solid(),
+                "from {low:?}"
+            );
+        }
+    }
+
+    /// Parts can stand against each other. Turned, rounding moves their corners a little.
+    #[test]
+    fn cubes_that_only_touch_are_solid() {
+        for low in [
+            [1.0, 0.0, 0.0],
+            [1.0, 0.5, 0.0],
+            [1.0, 0.5, 0.5],
+            [1.0, 0.3, 0.6],
+            [1.0, 1.0, 0.5],
+            [1.0, 1.0, 1.0],
+        ] {
+            for turns in 0..50_u8 {
+                let axis = Vec3::new(1.0, 2.0, 3.0).normalize();
+                let turn = Quat::from_axis_angle(axis, 0.13 * f32::from(turns));
+                let check = MeshCheck::of(&two_cubes(low.into(), turn));
+                assert!(check.is_solid(), "from {low:?}, turn {turns}: {check:?}");
+            }
+        }
     }
 
     /// The strip goes back over itself where a corner lies behind the one before.

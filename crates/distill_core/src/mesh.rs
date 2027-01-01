@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 use crate::geometry::Triangle;
 
 mod check;
+mod crossings;
 mod glb;
 mod gltf;
 mod obj;

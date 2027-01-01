@@ -193,6 +193,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+    use crate::random::Random;
     use crate::{geometry::Aabb, grid::SdfGrid, sparse::SparseField};
 
     /// Meshes `values` on `grid`, once as a dense field and once as a sparse one, and checks
@@ -319,19 +320,13 @@ mod tests {
     fn noise_has_two_triangles_at_every_edge() {
         let bounds = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
         let grid = SdfGrid::fit(&bounds, 40, 2).unwrap();
-        let mut seed = 1u32;
+        let mut random = Random(1);
         let values: Vec<f32> = (grid.indices())
             .map(|voxel| {
-                seed ^= seed << 13;
-                seed ^= seed >> 17;
-                seed ^= seed << 5;
+                let number = random.number();
                 // The surface has to stay inside the grid.
                 let at_side = voxel.cmpeq(UVec3::ZERO) | voxel.cmpeq(grid.resolution - 1);
-                if at_side.any() {
-                    1.0
-                } else {
-                    seed as f32 / u32::MAX as f32 - 0.5
-                }
+                if at_side.any() { 1.0 } else { number - 0.5 }
             })
             .collect();
         assert_closed_and_oriented(&mesh(&grid, &values));

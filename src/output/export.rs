@@ -96,6 +96,7 @@ pub fn check_mesh(mesh: &TriangleMesh) -> MeshReport {
         open_edges: check.open_edges.len(),
         crowded_edges: check.crowded_edges.len(),
         turned_edges: check.turned_edges.len(),
+        crossings: check.crossings.len(),
         folds: check.folds.len(),
         slivers: check.slivers.len(),
     }
@@ -109,17 +110,21 @@ pub fn not_solid(report: &MeshReport) -> Option<String> {
         return None;
     }
     let found = [
-        (report.open_edges, "around holes"),
-        (report.crowded_edges, "with more than two triangles"),
-        (report.turned_edges, "where a triangle faces inwards"),
+        (report.open_edges, "edges around holes"),
+        (report.crowded_edges, "edges with more than two triangles"),
+        (report.turned_edges, "edges where a triangle faces inwards"),
+        (
+            report.crossings,
+            "pairs of triangles that cut through each other",
+        ),
     ];
     let found = found
         .iter()
-        .filter(|(edges, _)| *edges > 0)
-        .map(|(edges, what)| format!("{edges} {what}"))
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| format!("{what}: {count}"))
         .collect::<Vec<_>>();
     Some(format!(
-        "The mesh is not a clean solid everywhere. It has these edges: {}. A slicer or a CAD \
+        "The mesh is not a clean solid everywhere. It has {}. A slicer or a CAD \
          program may have to repair it.",
         found.join(", ")
     ))
@@ -153,8 +158,10 @@ mod tests {
         report.solid = false;
         report.open_edges = 3;
         report.turned_edges = 1;
+        report.crossings = 2;
         let said = not_solid(&report).unwrap();
-        let edges = "3 around holes, 1 where a triangle faces inwards.";
-        assert!(said.contains(edges), "{said}");
+        let found = "edges around holes: 3, edges where a triangle faces inwards: 1, \
+                     pairs of triangles that cut through each other: 2.";
+        assert!(said.contains(found), "{said}");
     }
 }

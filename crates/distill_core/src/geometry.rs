@@ -57,6 +57,11 @@ impl Aabb {
         self.min.cmple(other.min).all() && self.max.cmpge(other.max).all()
     }
 
+    /// Whether the boxes have a point in common. Boxes that only touch have one too.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.min.cmple(other.max).all() && self.max.cmpge(other.min).all()
+    }
+
     /// The Euclidean distance from `point` to the box, which is zero for points inside it.
     pub fn distance_to(&self, point: Vec3) -> f32 {
         (self.min - point)
@@ -64,6 +69,13 @@ impl Aabb {
             .max(Vec3::ZERO)
             .length()
     }
+}
+
+/// How far places near `corners` can be off because a float only has so many digits. Further from the
+/// origin, this is more.
+pub(crate) fn rounding(corners: impl IntoIterator<Item = Vec3>) -> f32 {
+    let furthest = corners.into_iter().map(|corner| corner.abs().max_element());
+    2.0 * f32::EPSILON * furthest.fold(0.0, f32::max)
 }
 
 /// A triangle given by its three corners.

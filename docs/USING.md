@@ -272,9 +272,10 @@ If something may be wrong with the model, such as a part that is missing, the pa
 the same warnings as the 3D view. You can still export it, and the note that tells you what
 was saved repeats them.
 
-The mesh itself is checked as well. If it has holes, or triangles that do not fit together,
-the note says that it is not a clean solid. The file is saved all the same, but a slicer or
-a CAD program may have to repair it. Hold the pointer over the note to see what was found.
+The mesh itself is checked as well. If it has holes, or triangles that do not fit together
+or cut through each other, the note says that it is not a clean solid. The file is saved all
+the same, but a slicer or a CAD program may have to repair it. Hold the pointer over the
+note to see what was found.
 
 The panel remembers the format and the folder until you close the app. An export waits for
 the steps to finish before it writes the file, and a note then tells you what was saved and
