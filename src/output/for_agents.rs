@@ -53,6 +53,20 @@ impl AgentExports {
             ))),
         }
     }
+
+    /// Cancels export `number`, if it is under way. An export that only takes seconds may still
+    /// finish. [`Self::result`] says how it ended.
+    pub fn cancel(&mut self, number: usize) {
+        if number != self.finished.len() {
+            return;
+        }
+        let why = UserError::cancelled("Nothing was exported: the export was cancelled.");
+        match self.under_way.take().map(|export| export.stop(why)) {
+            Some(Ok(stopping)) => self.under_way = Some(stopping),
+            Some(Err(why)) => self.finished.push(Err(why)),
+            None => {}
+        }
+    }
 }
 
 /// Starts an export for an agent, and returns its number. This fails as not ready while the steps

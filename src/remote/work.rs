@@ -1,4 +1,4 @@
-//! `distill/start` and `distill/work`: work that the window does in its own time.
+//! `distill/start`, `distill/work` and `distill/cancel`: work that the window does in its own time.
 //!
 //! Some of what clients ask for cannot be done at once. A render first waits for the steps to run,
 //! and an export can take hours. A client can therefore *start* a method, and gets a number to ask
@@ -11,6 +11,10 @@
 //!   as it is a few frames later, so the queue waits until the picture is written.
 //! - An export that cannot start yet lets the methods behind it pass that only look at the model. The
 //!   first one that could change it has to wait.
+//!
+//! Work can be cancelled while it waits in the queue. Once it has begun, only an export can be
+//! cancelled, because everything else is done within moments. If the user turns off agents, the work
+//! that is still waiting is refused, and a running export is cancelled.
 
 use std::{
     collections::VecDeque,
@@ -31,7 +35,7 @@ use distill_protocol::{
 use serde_json::{Value, json};
 
 use super::{METHODS, answer, capture::Picture, failed, invalid, parse, refused};
-use crate::{object::is_running, output::AgentExports, settings::Stored};
+use crate::{error::UserError, object::is_running, output::AgentExports, settings::Stored};
 
 /// How long to wait for the steps to run. After that, the work goes on without them.
 const STEPS_PATIENCE: Duration = Duration::from_secs(30);
@@ -114,7 +118,9 @@ pub(super) fn start(In(request): In<Option<Value>>, mut queue: ResMut<Queue>) ->
         params,
         steps,
     } = parse(request)?;
-    if !method.starts_with(METHODS) || [method::START, method::WORK].contains(&&*method) {
+    if !method.starts_with(METHODS)
+        || [method::START, method::WORK, method::CANCEL].contains(&&*method)
+    {
         return Err(invalid(format!("{method} cannot be started.")));
     }
     let work = queue.started;
@@ -152,9 +158,41 @@ pub(super) fn progress(In(request): In<Option<Value>>, queue: Res<Queue>) -> Brp
     }
 }
 
+/// Cancels work that is still waiting, or an export that is under way. Anything else is left alone.
+pub(super) fn cancel(
+    In(request): In<Option<Value>>,
+    mut queue: ResMut<Queue>,
+    mut exports: ResMut<AgentExports>,
+) -> BrpResult {
+    let Work { work } = parse(request)?;
+    if let Some(place) = queue.waiting.iter().position(|queued| queued.work == work) {
+        queue.waiting.remove(place);
+        let why = "It was cancelled before it began, so nothing was done.";
+        queue.finish(work, Err(failed(&UserError::cancelled(why))));
+    } else if let Some(begun) = queue.begun.iter().find(|begun| begun.work == work)
+        && let Until::Exported(export) = begun.until
+    {
+        exports.cancel(export);
+    }
+    answer(())
+}
+
 /// Goes on with the work as far as possible in this frame.
 fn advance(world: &mut World) {
     world.resource_scope(|world, mut queue: Mut<Queue>| {
+        let under_way: Vec<usize> = (queue.begun.iter())
+            .filter_map(|begun| match begun.until {
+                Until::Exported(export) => Some(export),
+                _ => None,
+            })
+            .collect();
+        // An export may take hours, and agents cannot cancel it themselves once they are turned off.
+        if !under_way.is_empty() && are_agents_off(world) {
+            let mut exports = world.resource_mut::<AgentExports>();
+            for export in under_way {
+                exports.cancel(export);
+            }
+        }
         for begun in std::mem::take(&mut queue.begun) {
             match begun.go_on(world) {
                 ControlFlow::Break((work, result)) => queue.finish(work, result),
@@ -195,8 +233,7 @@ impl Queue {
 
     /// Calls the method of `next`, or gives it back if it still has to wait.
     fn call_or_wait(&mut self, world: &mut World, mut next: Queued) -> Option<Queued> {
-        // The user may have turned them off after this was started.
-        if (world.get_resource::<Stored>()).is_some_and(|stored| !stored.agents()) {
+        if are_agents_off(world) {
             self.finish(next.work, Err(refused(AGENTS_OFF)));
             return None;
         }
@@ -317,6 +354,11 @@ impl Begun {
         };
         ControlFlow::Break((self.work, result))
     }
+}
+
+/// Whether the user has turned off agents, perhaps after some of the work was started.
+fn are_agents_off(world: &World) -> bool {
+    (world.get_resource::<Stored>()).is_some_and(|stored| !stored.agents())
 }
 
 /// Calls the method that `request` names, just as if a client had called it directly.

@@ -37,7 +37,10 @@ fn window(test: &str) -> (Session, Arc<Mutex<Vec<StartParams>>>) {
 /// The result of the tool `name`, which is done at once.
 fn result(app: &App, name: &str, arguments: Value) -> (Job, CallToolResult) {
     let job = Job::start(app, name, arguments).unwrap();
-    match job.result(app, None, |_| {}).unwrap() {
+    match job
+        .result(app, None, |_| ControlFlow::Continue(()))
+        .unwrap()
+    {
         Called::Done(result) => (job, result),
         Called::Waiting(why) => panic!("{why}"),
     }
@@ -82,6 +85,16 @@ fn the_camera_turns_before_it_answers() {
     assert!(Job::start(&app, "camera", json!({ "view": "below" })).is_err());
 }
 
+/// Turning the camera to a view is done by a separate request, which nobody waits for. It should not
+/// stay on the list of unfinished work.
+#[test]
+fn nothing_is_left_to_cancel_once_the_camera_has_turned() {
+    let (session, _) = window("turned");
+    let app = session.app(false).unwrap();
+    result(&app, "camera", json!({ "view": "top" }));
+    assert_eq!(session.cancel_all(), 0);
+}
+
 #[test]
 fn a_picture_stays_until_it_is_cleaned_up() {
     let (session, started) = window("picture");
@@ -93,7 +106,10 @@ fn a_picture_stays_until_it_is_cleaned_up() {
     let path = PathBuf::from(params["path"].as_str().unwrap());
     assert!(path.starts_with(folders::temporary("")), "{path:?}");
     // Another question can come before the first answer has arrived.
-    let Called::Done(again) = job.result(&app, None, |_| {}).unwrap() else {
+    let Called::Done(again) = job
+        .result(&app, None, |_| ControlFlow::Continue(()))
+        .unwrap()
+    else {
         panic!("it is done");
     };
     assert_eq!(again, first);

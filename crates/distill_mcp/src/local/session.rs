@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use super::{
     client::{App, CallError, choose},
     launch,
+    unfinished::Unfinished,
 };
 use crate::tools::object;
 
@@ -67,7 +68,8 @@ fn schema() -> Value {
     })
 }
 
-/// What is known of one agent: which window it uses.
+/// What the server remembers about its agent: which window it uses, and which of its work is not
+/// finished yet.
 pub struct Session {
     windows: Windows,
     settings: SettingsFile,
@@ -76,6 +78,8 @@ pub struct Session {
     /// The window that the agent uses, once it has used one. Holding the lock while a window
     /// opens keeps two calls at once from opening two.
     used: Mutex<Option<WindowId>>,
+    /// The work that its tools have started and that has not ended yet, in any window.
+    unfinished: Unfinished,
 }
 
 /// What to do about the windows.
@@ -97,6 +101,7 @@ impl Session {
             settings,
             program,
             used: Mutex::default(),
+            unfinished: Unfinished::default(),
         }
     }
 
@@ -160,7 +165,20 @@ impl Session {
         App {
             windows: self.windows.clone(),
             window,
+            unfinished: self.unfinished.clone(),
         }
+    }
+
+    /// Cancels all unfinished work, and returns how much there was. Call this when the agent has
+    /// left. Otherwise, a long export would go on with nobody to stop it.
+    pub fn cancel_all(&self) -> usize {
+        let unfinished = self.unfinished.take();
+        let count = unfinished.len();
+        for (window, work) in unfinished {
+            // A window that cannot be reached has probably closed, and its work ended with it.
+            _ = self.window(window).cancel(work);
+        }
+        count
     }
 
     /// What the settings let agents do, unless the user has turned them off.

@@ -13,8 +13,8 @@ Every open window of the app has a control server. It listens on a local socket 
 (a named pipe on Windows), and answers one line of JSON with another. Any program that you
 run on the same computer can connect to it and change the app, but web pages, other
 computers and other users cannot. To run one window without it, set `DISTILL_NO_AGENTS=1`.
-If agents are turned off in the settings, every window refuses all requests. The website and
-`--headless` jobs never have one.
+If you turn off agents in the settings, every window refuses their requests and cancels any
+export they have running. The website and `--headless` jobs never have a control server.
 
 `distill call` calls a method and prints its result. In a checkout, `scripts/call` builds
 and runs it. If several windows are open, choose one with `--window`. The error without it
@@ -35,6 +35,7 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
 | `distill/command` | Changes the object: edits its steps, or starts, opens, imports, saves or exports an object. |
 | `distill/start` | Calls one of the other methods when its turn comes, after everything that was started before. It answers at once with a number, such as `{"work": 0}`. |
 | `distill/work` | Takes that number, and says what the work waits for, or what it answered. |
+| `distill/cancel` | Cancels the work with that number, if it can still be stopped. |
 | `distill/measure` | Measures the model: its overall shape, its volume, the box around it, where rays cross its surface, and the distance at given points. |
 | `distill/render` | Writes a PNG of the result, the source mesh or both, using a separate camera. It can also show only the part in a given region. |
 | `distill/screenshot` | Writes a PNG of the whole window. |
@@ -62,6 +63,11 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
   that cannot begin yet, because the steps or another export are still running, waits for up
   to two minutes before it fails. Meanwhile, later changes wait too, but not what only looks
   at the model. Called directly, such an export is refused with the error code 3.
+- You can cancel work at any time before it begins. Once it has begun, only an export can be
+  cancelled. This is mostly useful for meshes with sharp edges, which can take hours: they
+  stop within moments and leave no file behind. Other exports only take seconds, so they
+  usually finish anyway. To find out what happened, ask `distill/work`. It answers with the
+  error code 4 if the work was cancelled, and with the usual result if it was finished.
 - With `"steps": "before"`, `distill/start` waits for the steps to run before it calls the
   method, which is right for looking at the model. With `"steps": "after"`, the work is only
   done once they have run after it, which is right for changing the model. Both go on
@@ -114,7 +120,10 @@ If the client supports MCP's Tasks, a tool that has the window work for longer t
 seconds becomes a task. The client then checks on it, and the agent can go on with something
 else. The window does what it was asked to in the order in which the calls reach it, whether
 or not anyone checks. An agent that sends several calls at once cannot count on their order.
-Cancelling a task only ends the waiting, and the window still does the work.
+
+If the client cancels a task, or a call that is still waiting, the server cancels the work
+in the window too. It does the same with any unfinished work when the client disconnects, so
+an export that an agent has started does not go on after the agent is gone.
 
 The server also offers these resources:
 

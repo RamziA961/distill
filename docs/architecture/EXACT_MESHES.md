@@ -73,8 +73,8 @@ flowchart LR
 - **Exactness costs time, and there is no limit.** The points multiply from step to step. A
   single blur is no problem, but the steps before three blurs in a row run about 36,000
   times for each distance. An export is something to wait for, so the user decides how long.
-  They can cancel one from the Export panel at any time, and closing distill stops any
-  other.
+  They can cancel it in the Export panel, and an agent can cancel an export that it has
+  started. Closing distill stops it too.
 - **It works on another thread, from its own copy of the scripts.** The window stays usable.
   The GPU gets as many points at a time as it can do in about 10 ms, because the whole
   desktop waits for each batch.

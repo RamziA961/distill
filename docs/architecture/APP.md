@@ -147,8 +147,13 @@ outlives the server.
   comes from `distill_protocol`, so the tools always match what the app accepts.
 - **It hands all work to the window at once**, and then asks again and again whether it is
   done. A command is answered once the steps have run, and exports, renders and measurements
-  are delayed until then. If the agent leaves, the window still finishes the work, so it
-  never has to find out whether anyone is waiting.
+  are delayed until then.
+- **It cancels work that nobody is waiting for.** This happens when the agent's program
+  cancels a call or a task, and also when the program closes. Otherwise, a long export could
+  keep the GPU busy for hours after the agent is gone. The server has to do this, because
+  the window cannot tell that an agent has left: every request comes over a new connection.
+  In two rare cases, the work goes on regardless: when the server is killed, and when the
+  window was too busy to confirm that it had started the work.
 - **A tool that takes longer than a few seconds becomes a task**, if the agent's program
   supports MCP's Tasks. The program gets an id, asks now and then how the task is doing, and
   can cancel it, while the agent does something else. For other programs, the call waits
