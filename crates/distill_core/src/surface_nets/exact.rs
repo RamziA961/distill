@@ -3,34 +3,36 @@
 //!
 //! The usual mesh only knows the distance at the voxels, so it rounds off every edge by about half
 //! a voxel. Here the distance can be asked for at any point: see [`Distances`]. The mesh is made in
-//! four steps:
+//! five steps:
 //!
-//! 1. `crossings` finds where the surface crosses the edges of the cells, and which way it faces
+//! 1. `unclear` finds out where the solid goes on from cell to cell, if the grid cannot tell.
+//! 2. `crossings` finds where the surface crosses the edges of the cells, and which way it faces
 //!    there. Each crossing gives a plane that touches the surface.
-//! 2. `vertex` places the vertex of each sheet at the point nearest to all of its planes. On a flat
+//! 3. `vertex` places the vertex of each sheet at the point nearest to all of its planes. On a flat
 //!    face that is the face itself, and at an edge or a corner it is where the faces meet.
-//! 3. [`Probe::onto_surface`] moves each vertex the last bit onto the surface.
-//! 4. `flips` turns the edges of the triangles until they follow the sharp edges.
+//! 4. [`Probe::onto_surface`] moves each vertex the last bit onto the surface.
+//! 5. `flips` turns the edges of the triangles until they follow the sharp edges.
 //!
 //! The grid still says which cells the surface passes through, so a detail that is too small for
 //! the grid is missing here too.
 
 mod crossings;
 mod flips;
+mod unclear;
 mod vertex;
 
 #[cfg(test)]
 mod tests;
 
-use super::SurfaceNet;
+use super::{SurfaceNet, crossed_cells};
 use crate::{Distances, Field, TriangleMesh, distances::Probe, parallel};
 use crossings::Crossings;
 
 /// Makes a mesh of `surface`, with vertices exactly on it and with sharp edges. `field` holds the
 /// same surface on a grid, and says which cells it passes through.
 ///
-/// The mesh is as whole as that of [`surface_nets`](super::surface_nets()): both have the same
-/// parts.
+/// The mesh is as whole as that of [`surface_nets`](super::surface_nets()). Where the grid cannot tell
+/// whether the solid goes on, that one leaves a gap, and this one asks `surface`.
 ///
 /// # Errors
 ///
@@ -39,8 +41,10 @@ pub async fn exact_mesh<S: Distances>(
     field: &Field<'_>,
     surface: &mut S,
 ) -> Result<TriangleMesh, S::Error> {
-    let mut net = SurfaceNet::new(field);
     let mut probe = Probe::new(surface, field.grid.voxel_size);
+    let crossed = crossed_cells(field);
+    let joined = unclear::sides_with_solid(&field.grid, &crossed, &mut probe).await?;
+    let mut net = SurfaceNet::new(field, &crossed, joined);
     let crossings = Crossings::find(&field.grid, &net.sheets, &mut probe).await?;
     let placed = parallel::each(net.sheets.len() as u32, |sheet| {
         let sheet = sheet as usize;

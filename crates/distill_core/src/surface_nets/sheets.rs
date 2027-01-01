@@ -9,8 +9,8 @@
 //! to side. A side with two crossed edges has one line of the surface between them. A side with
 //! four has two lines, and its solid corners are across from each other. The lines are then taken
 //! to go around the solid corners, which keeps two parts of a model apart rather than joining them.
-//! On a few sides they go around the corners in the air instead: see [`joined`](super::joined). The
-//! cell on the other side always does the same, so the sheets meet.
+//! On some sides they go around the corners in the air instead: see [`joined`](super::joined). The cell
+//! on the other side always does the same, so the sheets meet.
 
 use glam::UVec3;
 
@@ -82,6 +82,22 @@ pub(super) fn edges_of_side(side: usize) -> u16 {
             is_on_side(a) && is_on_side(b)
         })
         .fold(0, |edges, edge| edges | 1 << edge)
+}
+
+/// The sides of a cell whose solid corners lie across from each other, with a bit for each side. The
+/// corners alone do not say whether the solid goes on between them. `solid` has a bit for each corner,
+/// and the sides are numbered as for [`edges_of_side`].
+pub(super) fn unclear_sides(solid: u8) -> u8 {
+    let is_crossed = |edge: usize| {
+        let (a, b) = CELL_EDGES[edge];
+        solid >> a & 1 != solid >> b & 1
+    };
+    (0..6)
+        .filter(|&side| {
+            let on_side = edges_of_side(side);
+            (0..12).all(|edge| on_side >> edge & 1 == 0 || is_crossed(edge))
+        })
+        .fold(0, |sides, side| sides | 1 << side)
 }
 
 /// The edges that each sheet in a cell crosses, as in [`Sheet::edges`]. `solid` has a bit for each
