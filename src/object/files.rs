@@ -15,7 +15,7 @@ use distill_core::{
 };
 
 use super::{
-    Actor, Editing, OpenObject,
+    Actor, Editing, OpenObject, TextOf,
     drafts::Draft,
     file::{self, ObjectError, Source},
     file_name,
@@ -74,11 +74,22 @@ impl Models<'_, '_> {
         if let Some((typed_in, text)) = self.editing.as_ref().and_then(|editing| editing.typing())
             && let Some(loaded) = self.pipelines.get(&object.pipeline)
         {
-            for (step, file) in loaded.steps.iter().zip(&mut pipeline.steps) {
-                if step.script().is_some_and(|script| script.id() == typed_in)
-                    && let Some(script) = file.script_mut()
-                {
-                    script.text = text.to_string();
+            match typed_in {
+                TextOf::Script(typed_in) => {
+                    for (step, file) in loaded.steps.iter().zip(&mut pipeline.steps) {
+                        if step.script() == Some(typed_in)
+                            && let Some(script) = file.script_mut()
+                        {
+                            script.text = text.to_string();
+                        }
+                    }
+                }
+                TextOf::Module(all, name) => {
+                    if all == object.modules()
+                        && let Some(module) = pipeline.modules.get_mut(name)
+                    {
+                        *module = text.to_string();
+                    }
                 }
             }
         }
@@ -100,7 +111,7 @@ impl Models<'_, '_> {
         let Some(editing) = self.editing.as_mut() else {
             return;
         };
-        editing.flush(&mut self.sources);
+        editing.flush(&mut self.sources, &mut self.modules);
         if let Some(object) = object
             && let Some(size) = editing.take_box_size(object.model)
             && let Err(error) = self.resize(object, size)
@@ -473,7 +484,7 @@ mod tests {
     use distill_bevy::PipelineStep;
 
     use super::*;
-    use crate::object::{Drafts, drafts::RestoreDraft};
+    use crate::object::{Drafts, OpenText, drafts::RestoreDraft};
 
     /// If the object counted as having no changes, its recovery copy would be removed.
     #[test]
@@ -547,6 +558,41 @@ mod tests {
         save(world, None, Actor::Agent, false).unwrap();
         assert!(mine.exists());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A copy for after a crash has what is still being typed in a module, and the object does not yet.
+    #[test]
+    fn a_draft_has_what_is_still_being_typed_in_a_module() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<Pipeline>>();
+        world.init_resource::<Assets<ScriptSource>>();
+        world.init_resource::<Assets<ScriptModules>>();
+        world.init_resource::<Editing>();
+        world
+            .run_system_once(|mut models: Models| models.start_blank(None, None).unwrap())
+            .unwrap();
+        let wheel = "wheel".to_string();
+        let all = world.resource::<OpenObject>().modules().clone();
+        let mut modules = world.resource_mut::<Assets<ScriptModules>>();
+        let mut texts = modules.get_mut(&all).unwrap();
+        texts.0.insert(wheel.clone(), "before".to_string());
+        drop(texts);
+        let mut open = OpenText::new(TextOf::Module(all.clone(), wheel.clone()));
+        open.text = Some("typed".to_string());
+        open.edited_at = Some(0.0);
+        world.resource_mut::<Editing>().open = Some(open);
+
+        let draft = world
+            .run_system_once(|models: Models, object: Res<OpenObject>| {
+                models.unsaved_draft(&object).unwrap()
+            })
+            .unwrap();
+
+        let drafted = draft.expect("it is not saved").file.pipeline.modules;
+        assert_eq!(drafted[&wheel], "typed");
+        let modules = world.resource::<Assets<ScriptModules>>();
+        assert_eq!(modules.get(&all).unwrap().0[&wheel], "before");
     }
 
     /// A size that is still being typed is part of what is saved, or of what the user is asked

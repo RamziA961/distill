@@ -1,8 +1,13 @@
 //! Tests that the window shows an object's modules, and changes their values.
 
+use distill_bevy::ScriptModules;
 use distill_protocol::Command;
 
 use super::*;
+use crate::{
+    files::scripted::answer_next,
+    object::{Actor, OpenObject},
+};
 
 const WHEEL: &str = "// How wide the wheel is.\noverride radius: f32 = 0.75;\n\
     override spokes: f32 = 5.0;\n\
@@ -17,12 +22,14 @@ fn broken_wheel() -> String {
     WHEEL.replace("r - radius", "r - wrong")
 }
 
-/// The app with an object whose only step uses the module `wheel`, but not its spokes.
+/// The app with an object whose only step uses the module `wheel`, but not its spokes. The step is
+/// selected.
 fn with_wheel() -> TestApp {
     let mut app = edited();
     set_module(&mut app, "wheel", WHEEL);
     let script = STEP.to_string();
     run(&mut app, Command::SetScript { step: 0, script });
+    app.click(&step());
     app
 }
 
@@ -85,8 +92,6 @@ fn a_module_shows_its_values_and_its_text() {
     assert_eq!(app.script(), WHEEL);
     assert!(number_field(&app, 0.75).is_some() && number_field(&app, 5.0).is_some());
     assert!(number_field(&app, 0.25).is_none(), "that is the step's");
-    app.type_in_script("typed");
-    assert_eq!(app.script(), WHEEL, "it is only to read");
     app.click(&step());
     assert!(app.script().contains("fn sdf"));
 }
@@ -162,4 +167,140 @@ fn a_step_is_shown_once_the_module_is_gone_or_a_step_is_added() {
     add_step(&mut app);
     assert!(app.script().contains("fn sdf"));
     assert!(!app.script().contains("wheel"), "it is the new step");
+}
+
+/// The text of the module `name` in the object, whatever the window shows.
+fn module_text(app: &TestApp, name: &str) -> Option<String> {
+    let world = app.app.world();
+    let all = world.resource::<OpenObject>().modules();
+    let all = world.resource::<Assets<ScriptModules>>().get(all).unwrap();
+    all.0.get(name).cloned()
+}
+
+#[test]
+fn a_module_is_added_from_the_same_window_as_a_step() {
+    let mut app = edited();
+    for name in ["module_1", "module_2"] {
+        app.click(ADD);
+        app.click(MODULE);
+        assert!(!app.shows(MODULE), "the window is closed");
+        assert_eq!(module_text(&app, name), Some(app.script()), "it is shown");
+    }
+    let script = "import object::module_2::size;\n\
+        fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p) - size; }";
+    let script = script.to_string();
+    run(&mut app, Command::SetScript { step: 0, script });
+    assert_eq!(
+        app.drawn().query_all_by_label(&step()).count(),
+        1,
+        "it compiles"
+    );
+    app.press(egui::Key::Z, CTRL);
+    app.press(egui::Key::Z, CTRL);
+    assert_eq!(
+        module_text(&app, "module_2"),
+        None,
+        "adding it can be undone"
+    );
+    assert!(module_text(&app, "module_1").is_some());
+}
+
+/// Otherwise a step that still imports from the removed one would use the new one, and undoing in the
+/// new one's text could bring back the old one's.
+#[test]
+fn a_new_module_never_gets_the_name_of_a_removed_one() {
+    let mut app = edited();
+    let add = |app: &mut TestApp| {
+        app.click(ADD);
+        app.click(MODULE);
+    };
+    add(&mut app);
+    app.click(Icon::Remove.glyph());
+    add(&mut app);
+    assert!(module_text(&app, "module_1").is_none() && module_text(&app, "module_2").is_some());
+    let script = "import object::module_3::size;".to_string();
+    run(&mut app, Command::SetScript { step: 0, script });
+    add(&mut app);
+    assert!(module_text(&app, "module_3").is_none() && module_text(&app, "module_4").is_some());
+}
+
+#[test]
+fn a_removed_module_comes_back_with_what_was_typed_last() {
+    let mut app = with_wheel();
+    click_wheel(&mut app, Role::Button);
+    app.type_in_script("// typed\n");
+    let typed = app.script();
+    assert!(typed.contains("// typed"));
+    run(
+        &mut app,
+        Command::RemoveModule {
+            name: "wheel".to_string(),
+        },
+    );
+    assert!(!app.shows("Modules"));
+    app.press(egui::Key::Z, CTRL);
+    assert_eq!(module_text(&app, "wheel"), Some(typed));
+}
+
+/// What the user typed before is a change of its own, and does not come back later.
+#[test]
+fn a_module_that_an_agent_sets_while_it_is_typed_in_keeps_the_agents_text() {
+    let mut app = with_wheel();
+    click_wheel(&mut app, Role::Button);
+    app.type_in_script("// typed\n");
+    let typed = app.script();
+    let set = WHEEL.replace("0.75", "0.5");
+    let (name, text) = ("wheel".to_string(), set.clone());
+    let command = Command::SetModule { name, text };
+    crate::command::run_by(app.app.world_mut(), command, Actor::Agent).unwrap();
+    let until = Instant::now() + Duration::from_millis(400);
+    app.run_until(|_| Instant::now() > until);
+    assert_eq!(module_text(&app, "wheel").as_ref(), Some(&set));
+    assert_eq!(app.script(), set);
+    run(&mut app, Command::Undo);
+    assert_eq!(app.script(), typed);
+}
+
+#[test]
+fn a_module_is_removed_with_its_button() {
+    let mut app = with_wheel();
+    click_wheel(&mut app, Role::Button);
+    app.click(Icon::Remove.glyph());
+    assert_eq!(module_text(&app, "wheel"), None);
+    assert!(app.script().contains("fn sdf"), "the step is shown");
+}
+
+/// What is typed in a module is used once the user pauses, and is never lost before that.
+#[test]
+fn typing_in_a_module_changes_it() {
+    let mut app = with_wheel();
+    click_wheel(&mut app, Role::Button);
+    app.type_in_script("// typed\n");
+    let typed = app.script();
+    assert_ne!(typed, WHEEL);
+    app.click(&step());
+    assert!(app.script().contains("fn sdf"));
+    assert_eq!(module_text(&app, "wheel"), Some(typed.clone()));
+    click_wheel(&mut app, Role::Button);
+    app.type_in_script("// more\n");
+    let more = app.script();
+    app.run_until(|app| module_text(app, "wheel").as_ref() == Some(&more));
+    app.press(egui::Key::Z, CTRL);
+    // Undo works while the text has the keys.
+    assert!(app.script().contains("rim") && !app.script().contains("more"));
+}
+
+#[test]
+fn saving_straight_after_typing_in_a_module_saves_it() {
+    let dir = folder("typed module");
+    let file = dir.join("typed.distill");
+    let mut app = with_wheel();
+    answer_next(Some(file.clone()));
+    click_wheel(&mut app, Role::Button);
+    app.type_in_script("// typed\n");
+    let typed = app.script();
+    app.press(egui::Key::S, CTRL);
+    let app = TestApp::new(Some(First::File(file)));
+    assert_eq!(module_text(&app, "wheel"), Some(typed));
+    std::fs::remove_dir_all(dir).unwrap();
 }

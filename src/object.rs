@@ -13,7 +13,7 @@ use distill_core::{
 };
 
 pub use drafts::{Draft, DraftAnswered, Drafts, RestoreDraft};
-pub use editing::{Editing, EditingPlugin, OpenScript};
+pub use editing::{Editing, EditingPlugin, OpenText, TextOf, settle_typing};
 use file::ObjectError;
 pub use file::import;
 
@@ -26,7 +26,7 @@ pub use files::{
     replace_open, save, save_open, set_box_size,
 };
 pub use history::{Actor, History, Move, move_history, note_changes};
-pub use modules::{remove_module, set_module};
+pub use modules::{BLANK_MODULE, free_module_name, remove_module, set_module};
 pub use size::{Extent, ModelSize, along, set_size};
 pub use steps::{NewStep, StepEdit, add_step, edit_steps, preview_step, set_script, set_values};
 

@@ -14,12 +14,11 @@ use bevy::{
     ecs::system::{RegisteredSystemError, SystemInput},
     prelude::*,
 };
-use distill_bevy::ScriptSource;
 use distill_protocol::{Command, Outcome};
 
 use crate::{
     error::UserError,
-    object::{self, Actor, Editing, Move, NewObject, NewStep, StepEdit, operation},
+    object::{self, Actor, Move, NewObject, NewStep, StepEdit, operation},
     output::{self, ExportKind, ExportRequest, Exported, SlicesAs},
 };
 
@@ -54,11 +53,15 @@ pub fn run(world: &mut World, command: Command) -> Result<Outcome, UserError> {
 /// the script editor in this frame, it is recorded first, as the user's. Otherwise it would be
 /// mistaken for a part of the command.
 pub fn run_by(world: &mut World, command: Command, by: Actor) -> Result<Outcome, UserError> {
-    // Put in what is being typed first. Otherwise it would later replace a script that this
-    // command has changed.
+    // Put in what is being typed first. Otherwise it would later replace a text that this
+    // command has changed, or be missing when a removed step or module is brought back.
     if matches!(
         command,
-        Command::SetValue { .. } | Command::SetScript { .. }
+        Command::SetValue { .. }
+            | Command::SetScript { .. }
+            | Command::RemoveStep { .. }
+            | Command::SetModule { .. }
+            | Command::RemoveModule { .. }
     ) {
         settle_typing(world);
     }
@@ -69,12 +72,8 @@ pub fn run_by(world: &mut World, command: Command, by: Actor) -> Result<Outcome,
 }
 
 fn settle_typing(world: &mut World) {
-    if world.contains_resource::<Editing>() {
-        world.resource_scope(|world, mut editing: Mut<Editing>| {
-            if let Some(mut sources) = world.get_resource_mut::<Assets<ScriptSource>>() {
-                editing.flush(&mut sources);
-            }
-        });
+    if let Err(error) = world.run_system_cached(object::settle_typing) {
+        error!("What was typed could not be put in: {error}");
     }
 }
 

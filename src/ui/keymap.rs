@@ -83,8 +83,8 @@ pub const KEYMAP: [(Action, &str, Option<Keys>); 19] = {
             Some(Keys::View(KeyCode::Numpad7, "Numpad 7")),
         ),
         (
-            Action::AddStep,
-            "Add step",
+            Action::Add,
+            "Add a step or a module",
             Some(Keys::View(KeyCode::KeyA, "A")),
         ),
         (

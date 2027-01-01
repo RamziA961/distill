@@ -78,10 +78,10 @@ Undo and Redo in the top bar apply to changes to the steps, their scripts, modul
 values. The clock next to them lists every change since the object was opened, and marks the
 changes made by an agent. Click a change to go back or forward to the moment just after it.
 
-To add a step, click **+ Add step**, or press A with the cursor over the 3D view. This opens
-a window with a picture of what each step does. Type a few letters to search, choose a step
-with the arrow keys and press Enter, or click it. The categories on the side show one kind
-of step at a time. Choose **Blank script** to write a step yourself.
+To add a step, click **+ Add** at the top of that panel, or press A with the cursor over the
+3D view. This opens a window with a picture of what each step does. Type a few letters to
+search, choose a step with the arrow keys and press Enter, or click it. The categories on
+the side show one kind of step at a time. Choose **+ Script** to write a step yourself.
 
 Shapes such as balls and cylinders have an **operation**. Union adds the shape to the model,
 Subtraction cuts it away, and Intersection keeps only the part of the model inside the
@@ -154,12 +154,16 @@ A script imports from the module `wheel` with `import object::wheel::radius;`. W
 changes, every step that uses it follows. Undo and the history include modules, and they are
 saved with the object.
 
-The modules are listed above the steps. Select one to see its values and its text. The steps
-and modules that use it are then highlighted in the lists. One that does not compile may not
-be highlighted until it does. A step also shows the values that it uses of each module,
-below its own, under a line with the module's name. Click the name to go to the module.
-Changing one of these values changes it in the module, and so for every step. For now, only
-agents can add and remove modules, and change the rest of their text.
+To add a module, click **+ Add** and choose **+ Module**. It gets a name such as `module_1`.
+The modules are listed above the steps. Select one to see its values, edit its text in the
+panel at the bottom, or remove it. A step that still uses a removed module no longer
+compiles, until you undo that or change the step. For now, a module cannot be renamed.
+
+The steps and modules that use the selected module are highlighted in the lists. One that
+does not compile may not be highlighted until it does. A step also shows the values that it
+uses of each module, below its own, under a line with the module's name. Click the name to
+go to the module. Changing one of these values changes it in the module, and so for every
+step.
 
 To find a function, click **Functions** at the top of the script panel. Type what you want,
 such as "hole" or "round", and click a function to see what it does and how to use it.
@@ -369,6 +373,7 @@ endless on some side, such as a ground plane, is cut off at the edge of the grid
 | Ctrl + Z | Undo a change to the steps; Ctrl + Shift + Z redoes it |
 | Ctrl + E | Export the result |
 | Ctrl + Shift + E | Export the result, starting with PNG slices |
+| A | Add a step or a module |
 | F | Frame everything shown |
 | Numpad 1, 3, 7 | Front, side and top views |
 | M | Show the source mesh in place of the result, or the result again |
@@ -378,6 +383,6 @@ If the model is slow to draw, it looks softer while you move the camera, so that
 movement stays smooth. It is sharp again as soon as you stop.
 
 On a Mac, use ⌘ instead of Ctrl. The mouse moves the camera only when it is over the 3D
-view. The single keys (F, M, the numpad and ?) also work only there, and only while no text
-field is active. To leave a text field, click outside the panel. In the script editor,
+view. The single keys (A, F, M, the numpad and ?) also work only there, and only while no
+text field is active. To leave a text field, click outside the panel. In the script editor,
 Ctrl + Z undoes your typing instead.

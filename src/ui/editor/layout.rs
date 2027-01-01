@@ -28,7 +28,7 @@ use super::{
 use crate::{
     action::Action,
     command::RunCommand,
-    object::{Editing, History, OpenObject},
+    object::{Editing, History, OpenObject, free_module_name},
     ui::{notice, restore_menu::RestoreMenu, theme::padding},
     view::camera::{MainCamera, orbit::OrbitCamera, turn::Turn},
     warnings::ModelWarnings,
@@ -146,9 +146,8 @@ impl Model<'_, '_> {
 
     /// The module or the step that is selected.
     fn selected(&self, editing: &Editing) -> Option<Selected<'_>> {
-        if let Some(name) = &editing.module
-            && let Some((name, text)) = self.modules().and_then(|texts| texts.get_key_value(name))
-        {
+        let module = self.modules().and_then(|all| editing.shown_module(all));
+        if let Some((name, text)) = module {
             return Some(Selected::Module(name, text));
         }
         let step = self.pipeline()?.steps.get(editing.selected)?;
@@ -159,6 +158,23 @@ impl Model<'_, '_> {
     fn modules(&self) -> Option<&BTreeMap<String, String>> {
         let modules = self.modules.get(self.object.as_ref()?.modules())?;
         Some(&modules.0)
+    }
+
+    /// A name for a new module. Nothing in the object has it, not even a script that imports from a
+    /// module that was removed, because that script would then use the new one.
+    pub(super) fn new_module_name(&self, editing: &Editing) -> String {
+        let steps = self.pipeline().map_or(&[][..], |pipeline| &pipeline.steps);
+        let scripts = steps.iter().filter_map(PipelineStep::script);
+        let scripts = scripts.filter_map(|script| self.sources.get(script));
+        let modules = || self.modules().into_iter().flatten();
+        let texts: Vec<&String> = (scripts.map(|script| &script.text))
+            .chain(modules().map(|(_, text)| text))
+            .collect();
+        free_module_name(|name| {
+            modules().any(|(other, _)| other == name)
+                || texts.iter().any(|text| text.contains(name))
+                || editing.has_shown_module(name)
+        })
     }
 
     /// The object's modules as they were last compiled.
@@ -283,8 +299,9 @@ pub(super) fn draw_editor(
             // Keep the panel as wide as the user left it, however little there is in it.
             let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
             scroll.show(ui, |ui| {
+                pipeline::add_button(ui, &model, &mut requests);
                 modules::list(ui, &editing, &model, &mut actions);
-                pipeline::steps(ui, &editing, &model, &mut requests, &mut actions);
+                pipeline::steps(ui, &editing, &model, &mut actions);
                 let Some(selected) = model.selected(&editing) else {
                     return;
                 };
@@ -357,7 +374,7 @@ fn root_ui(ctx: &egui::Context) -> egui::Ui {
 fn apply(editing: &mut Editing, actions: Actions, commands: &mut MessageWriter<RunCommand>) {
     match actions.select {
         Some(Selection::Step(step)) => editing.select_step(step),
-        Some(Selection::Module(name)) => editing.module = Some(name),
+        Some(Selection::Module(name)) => editing.select_module(name),
         None => {}
     }
     commands.write_batch(actions.commands.into_iter().map(RunCommand));

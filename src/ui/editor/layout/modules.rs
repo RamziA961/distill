@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use distill_bevy::ScriptSource;
 use distill_gpu::Parameter;
+use distill_protocol::Command;
 
 use super::{
     Actions, Model, Selection,
@@ -48,8 +49,8 @@ fn label(name: &str) -> String {
     format!("{} {name}", Icon::Module.glyph())
 }
 
-/// Shows the module `name`, whose text is `text`, with its values. What uses it is highlighted in the
-/// lists.
+/// Shows the module `name`, whose text is `text`: its name, a button to remove it, what is wrong with
+/// it, and its values. What uses it is highlighted in the lists.
 pub(super) fn module(
     ui: &mut egui::Ui,
     name: &str,
@@ -57,7 +58,18 @@ pub(super) fn module(
     model: &Model,
     actions: &mut Actions,
 ) {
-    ui.strong(name);
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let remove = ui.add(egui::Button::new(Icon::Remove.glyph()).small());
+            if remove.on_hover_text("Remove this module").clicked() {
+                let name = name.to_string();
+                actions.commands.push(Command::RemoveModule { name });
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate());
+            });
+        });
+    });
     let compiled = model.compiled_modules();
     if let Some(error) = compiled.and_then(|compiled| compiled.error(name)) {
         ui.colored_label(theme::ERROR.color, error.to_string());

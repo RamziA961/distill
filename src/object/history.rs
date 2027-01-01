@@ -321,7 +321,7 @@ pub fn move_history(
     mut targets: Query<&mut SdfPipeline>,
 ) -> Result<String, UserError> {
     if let Some(mut editing) = editing {
-        editing.flush(&mut steps.sources);
+        editing.flush(&mut steps.sources, &mut steps.modules);
     }
     steps.note(Actor::You);
     let (pipeline, modules, model) = steps

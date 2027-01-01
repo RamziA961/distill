@@ -38,7 +38,11 @@ use bevy_egui::{
 use egui::accesskit::{Rect, Role};
 use kittest::{AccessKitNode, NodeT, Queryable, State};
 
-use crate::ui::{editor::BLANK, object_window::First, theme::Icon};
+use crate::ui::{
+    editor::{MODULE, SCRIPT},
+    object_window::First,
+    theme::Icon,
+};
 
 /// The app, running for a test.
 struct TestApp {
@@ -103,12 +107,12 @@ fn no_gpu() -> RenderPlugin {
     }
 }
 
-const ADD_STEP: &str = "+ Add step";
+const ADD: &str = "+ Add";
 
-/// Adds a step with a blank script.
+/// Adds a step with a script to write.
 fn add_step(app: &mut TestApp) {
-    app.click(ADD_STEP);
-    app.click(BLANK);
+    app.click(ADD);
+    app.click(SCRIPT);
 }
 
 /// The app with a new object to which a step has been added, and which has never been saved.
@@ -119,7 +123,7 @@ fn edited() -> TestApp {
     app
 }
 
-/// Runs `command`, as an agent does.
+/// Runs `command` for the user, as a button does.
 fn run(app: &mut TestApp, command: distill_protocol::Command) {
     crate::command::run(app.app.world_mut(), command).unwrap();
     app.settle();
