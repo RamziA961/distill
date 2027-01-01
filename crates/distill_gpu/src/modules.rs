@@ -22,6 +22,10 @@ use crate::{
     shaders, written,
 };
 
+mod renamed;
+
+pub use renamed::with_module_renamed;
+
 /// The name under which steps import an object's modules.
 pub const OBJECT: &str = "object";
 

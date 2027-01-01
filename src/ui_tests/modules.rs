@@ -1,6 +1,6 @@
 //! Tests that the window shows an object's modules, and changes their values.
 
-use distill_bevy::ScriptModules;
+use distill_bevy::{Pipeline, ScriptModules, ScriptSource};
 use distill_protocol::Command;
 
 use super::*;
@@ -205,23 +205,43 @@ fn a_module_is_added_from_the_same_window_as_a_step() {
     assert!(module_text(&app, "module_1").is_some());
 }
 
-/// Otherwise a step that still imports from the removed one would use the new one, and undoing in the
-/// new one's text could bring back the old one's.
+/// Adds a module with the button.
+fn add_module(app: &mut TestApp) {
+    app.click(ADD);
+    app.click(MODULE);
+}
+
+/// Otherwise a step that still imports from a removed module would use the new one.
 #[test]
-fn a_new_module_never_gets_the_name_of_a_removed_one() {
+fn a_new_module_never_gets_a_name_that_is_still_imported() {
     let mut app = edited();
-    let add = |app: &mut TestApp| {
-        app.click(ADD);
-        app.click(MODULE);
-    };
-    add(&mut app);
-    app.click(Icon::Remove.glyph());
-    add(&mut app);
-    assert!(module_text(&app, "module_1").is_none() && module_text(&app, "module_2").is_some());
-    let script = "import object::module_3::size;".to_string();
+    let script = "import object::module_1::size;".to_string();
     run(&mut app, Command::SetScript { step: 0, script });
-    add(&mut app);
-    assert!(module_text(&app, "module_3").is_none() && module_text(&app, "module_4").is_some());
+    add_module(&mut app);
+    assert!(module_text(&app, "module_1").is_none() && module_text(&app, "module_2").is_some());
+}
+
+#[test]
+fn undoing_in_a_module_never_brings_back_the_text_of_a_removed_one() {
+    let mut app = edited();
+    add_module(&mut app);
+    app.type_in_script("// old\n");
+    // The field only keeps a text to go back to once nothing is typed for a second.
+    let until = Instant::now() + Duration::from_millis(1200);
+    app.run_until(|_| Instant::now() > until);
+    app.click(Icon::Remove.glyph());
+    add_module(&mut app);
+    assert!(
+        module_text(&app, "module_1").is_some(),
+        "the name is free again"
+    );
+    let blank = app.script();
+    app.type_in_script("// new\n");
+    for _ in 0..3 {
+        app.press(egui::Key::Z, CTRL);
+        assert!(!app.script().contains("old"));
+    }
+    assert_eq!(app.script(), blank, "what was typed in this one is undone");
 }
 
 #[test]
@@ -303,4 +323,170 @@ fn saving_straight_after_typing_in_a_module_saves_it() {
     let app = TestApp::new(Some(First::File(file)));
     assert_eq!(module_text(&app, "wheel"), Some(typed));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The place of the field with the name of the selected module, which is `name`.
+fn name_field(app: &TestApp, name: &str) -> Rect {
+    let drawn = app.drawn();
+    let mut fields = drawn.query_all_by_role(Role::TextInput);
+    let field = fields.find(|field| field.0.value().as_deref() == Some(name));
+    let place = field.and_then(|field| field.0.bounding_box());
+    place.expect("it is on the screen")
+}
+
+/// Types `to` in the field with the name of the module `wheel`, which is selected, without leaving
+/// the field.
+fn type_name(app: &mut TestApp, to: &str) {
+    let field = name_field(app, "wheel");
+    app.click_in(field);
+    app.press(egui::Key::A, CTRL);
+    app.send(egui::Event::Text(to.to_string()));
+}
+
+/// The names of the object's modules, and the script of its step.
+fn names_and_script(app: &TestApp) -> (Vec<String>, String) {
+    let world = app.app.world();
+    let object = world.resource::<OpenObject>();
+    let modules = world.resource::<Assets<ScriptModules>>();
+    let modules = modules.get(object.modules()).unwrap();
+    let pipeline = object.pipeline(world.resource::<Assets<Pipeline>>());
+    let script = pipeline.unwrap().steps[0].script().unwrap();
+    let script = world.resource::<Assets<ScriptSource>>().get(script);
+    (
+        modules.0.keys().cloned().collect(),
+        script.unwrap().text.clone(),
+    )
+}
+
+#[test]
+fn a_module_is_renamed_with_everything_that_imports_it() {
+    let mut app = with_wheel();
+    click_wheel(&mut app, Role::Button);
+    let before = names_and_script(&app);
+    type_name(&mut app, "gear");
+    assert_eq!(names_and_script(&app), before, "half a name is not used");
+    app.press(egui::Key::Enter, egui::Modifiers::NONE);
+
+    let after = (vec!["gear".to_string()], STEP.replace("wheel", "gear"));
+    assert_eq!(names_and_script(&app), after);
+    assert_eq!(app.script(), WHEEL, "the same module is shown");
+    name_field(&app, "gear");
+
+    // It is one change, and the module stays selected when it is undone.
+    run(&mut app, Command::Undo);
+    assert_eq!(names_and_script(&app), before);
+    name_field(&app, "wheel");
+    run(&mut app, Command::Redo);
+    assert_eq!(names_and_script(&app), after);
+    name_field(&app, "gear");
+}
+
+#[test]
+fn a_module_is_renamed_when_its_field_is_left() {
+    let mut app = with_wheel();
+    click_wheel(&mut app, Role::Button);
+    type_name(&mut app, "gear");
+    app.click(&step());
+    let after = (vec!["gear".to_string()], STEP.replace("wheel", "gear"));
+    assert_eq!(names_and_script(&app), after);
+    assert_eq!(app.script(), after.1, "the step that was clicked is shown");
+}
+
+#[test]
+fn escape_keeps_a_modules_name() {
+    let mut app = with_wheel();
+    click_wheel(&mut app, Role::Button);
+    let before = names_and_script(&app);
+    type_name(&mut app, "gear");
+    app.press(egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(names_and_script(&app), before);
+    name_field(&app, "wheel");
+}
+
+#[test]
+fn what_is_typed_in_a_module_is_kept_when_it_is_renamed() {
+    let mut app = with_wheel();
+    click_wheel(&mut app, Role::Button);
+    app.type_in_script("// typed\n");
+    let typed = app.script();
+    let (name, to) = ("wheel".to_string(), "gear".to_string());
+    run(&mut app, Command::RenameModule { name, to });
+    assert_eq!(module_text(&app, "gear"), Some(typed.clone()));
+    assert_eq!(app.script(), typed);
+}
+
+#[test]
+fn a_module_that_cannot_be_renamed_changes_nothing() {
+    let mut app = with_wheel();
+    set_module(&mut app, "hub", "override size: f32 = 1.0;");
+    let mut refused = |name: &str, to: &str| {
+        let before = names_and_script(&app);
+        let (name, to) = (name.to_string(), to.to_string());
+        let rename = Command::RenameModule { name, to };
+        let error = crate::command::run(app.app.world_mut(), rename).unwrap_err();
+        assert_eq!(names_and_script(&app), before);
+        error.to_string()
+    };
+    assert!(refused("rim", "gear").contains("no module `rim`"));
+    assert!(refused("wheel", "hub").contains("already a module `hub`"));
+    assert!(refused("wheel", "Two words").contains("lowercase"));
+
+    let script = format!("{STEP} oops(");
+    run(&mut app, Command::SetScript { step: 0, script });
+    let (name, to) = ("wheel".to_string(), "gear".to_string());
+    let error = crate::command::run(app.app.world_mut(), Command::RenameModule { name, to });
+    let error = error.unwrap_err().to_string();
+    assert!(
+        error.contains("step `step 1` mentions it and has a syntax error"),
+        "{error}"
+    );
+    assert_eq!(names_and_script(&app).0, ["hub", "wheel"]);
+}
+
+/// The click that leaves the field does what it would do otherwise.
+#[test]
+fn a_value_changes_with_the_click_that_renames_its_module() {
+    let mut app = with_wheel();
+    set_module(
+        &mut app,
+        "wheel",
+        &format!("{WHEEL}\noverride flat: bool = false;"),
+    );
+    click_wheel(&mut app, Role::Button);
+    type_name(&mut app, "gear");
+    let place = {
+        let drawn = app.drawn();
+        let boxes = drawn.query_all_by_role(Role::CheckBox);
+        // The other ones are above, and switch the steps on.
+        let places = boxes.filter_map(|found| found.0.bounding_box());
+        places.max_by(|a, b| a.y0.total_cmp(&b.y0)).unwrap()
+    };
+    app.click_in(place);
+    let gear = module_text(&app, "gear").expect("it is renamed");
+    assert!(gear.contains("flat: bool = true"), "{gear}");
+}
+
+#[test]
+fn a_module_is_removed_while_its_name_is_typed() {
+    let mut app = with_wheel();
+    click_wheel(&mut app, Role::Button);
+    type_name(&mut app, "gear");
+    app.click(Icon::Remove.glyph());
+    assert!(names_and_script(&app).0.is_empty());
+    let failed = app
+        .app
+        .world()
+        .resource::<Messages<crate::command::CommandFailed>>();
+    assert!(failed.is_empty(), "nothing else is asked for");
+}
+
+#[test]
+fn half_a_name_is_dropped_when_something_else_is_shown() {
+    let mut app = with_wheel();
+    click_wheel(&mut app, Role::Button);
+    type_name(&mut app, "gea");
+    // An agent adds a module, which is then shown.
+    set_module(&mut app, "hub", "override size: f32 = 1.0;");
+    click_wheel(&mut app, Role::Button);
+    name_field(&app, "wheel");
 }

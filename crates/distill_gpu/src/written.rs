@@ -211,11 +211,11 @@ impl Aliases {
 }
 
 /// A token, with the positions where it starts and ends.
-type Spanned = (usize, Token, usize);
+pub(crate) type Spanned = (usize, Token, usize);
 
 /// The tokens of `source`, with the positions where each starts and ends. Anything that is not a
 /// token is skipped.
-fn tokens(source: &str) -> Vec<Spanned> {
+pub(crate) fn tokens(source: &str) -> Vec<Spanned> {
     let mut tokens = Vec::new();
     let mut from = 0;
     while from < source.len() {

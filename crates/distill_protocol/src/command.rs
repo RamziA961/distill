@@ -208,6 +208,15 @@ pub enum Command {
         /// The module's WESL text: `override` parameters and functions, without an `sdf`.
         text: String,
     },
+    /// Renames a module. Scripts and other modules that use it are changed to import it by its new
+    /// name, as part of the same change. This is refused if one that mentions the module has a
+    /// syntax error.
+    RenameModule {
+        /// The module's name.
+        name: String,
+        /// Its new name, which no other module has. The same names are allowed as in set_module.
+        to: String,
+    },
     /// Removes a module. Steps that still import from it no longer compile.
     RemoveModule {
         /// The module's name.
@@ -333,6 +342,7 @@ impl CommandKind {
             | Self::RenameStep
             | Self::SetScript
             | Self::SetModule
+            | Self::RenameModule
             | Self::RemoveModule
             | Self::SetValue
             | Self::Preview
@@ -596,6 +606,13 @@ mod tests {
             Command::SetModule {
                 name: "wheel".into(),
                 text: "override r: f32 = 1.0;".into(),
+            }
+        );
+        assert_eq!(
+            read(r#"{"command": "rename_module", "name": "wheel", "to": "gear"}"#),
+            Command::RenameModule {
+                name: "wheel".into(),
+                to: "gear".into(),
             }
         );
         let value = serde_json::json!({"module": "wheel", "name": "r", "value": 2.0});

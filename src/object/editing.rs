@@ -5,7 +5,7 @@
 //! text in the object, which `distill_bevy` compiles and runs. Saving must not lose what was typed
 //! last, so the code that saves calls [`Editing::flush`] first, which does not wait for the pause.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use distill_bevy::{Pipeline, PipelineStep, ScriptModules, ScriptSource, SdfPipeline};
@@ -38,9 +38,11 @@ pub struct Editing {
     /// The text of that module, or the script of that step. This is `None` if the step does not run
     /// one.
     pub open: Option<OpenText>,
-    /// The names of the modules that were shown since the object was opened, also of those that are
-    /// gone.
-    shown_modules: BTreeSet<String>,
+    /// A number for each of the object's modules that was shown. One that takes the name of a removed
+    /// module gets another number.
+    shown_modules: BTreeMap<String, usize>,
+    /// The last of those numbers.
+    last_shown: usize,
     box_edit: Option<BoxEdit>,
 }
 
@@ -103,6 +105,9 @@ impl TextOf {
 #[derive(Debug)]
 pub struct OpenText {
     pub of: TextOf,
+    /// Tells modules apart that had the same name one after the other. The text field keeps what was
+    /// typed in it, to undo that, and this must not end up in another module.
+    pub number: usize,
     /// The text that the editor shows. This is `None` until it has loaded.
     pub text: Option<String>,
     /// The text that was last put into the object or taken from it.
@@ -177,10 +182,20 @@ impl Editing {
         self.module = Some(name);
     }
 
-    /// Whether a module called `name` was shown since the object was opened. The text field keeps
-    /// what was typed in it, to undo that, so another module of this name would get it.
-    pub fn has_shown_module(&self, name: &str) -> bool {
-        self.shown_modules.contains(name)
+    /// Keeps showing the module `from` if it is the one that is shown, now that it is called `to`.
+    pub fn module_renamed(&mut self, from: &str, to: &str) {
+        if self.module.as_deref() == Some(from) {
+            self.select_module(to.to_string());
+        }
+    }
+
+    /// The number of the module `name`, which is being shown.
+    fn number_of(&mut self, name: &str) -> usize {
+        if !self.shown_modules.contains_key(name) {
+            self.last_shown += 1;
+            self.shown_modules.insert(name.to_string(), self.last_shown);
+        }
+        self.shown_modules[name]
     }
 
     /// Goes back to the first step, for an object that has just been opened.
@@ -194,6 +209,7 @@ impl OpenText {
     pub fn new(of: TextOf) -> Self {
         Self {
             of,
+            number: 0,
             text: None,
             applied: String::new(),
             edited_at: None,
@@ -245,6 +261,8 @@ fn follow_target(
     if editing.selected != selected {
         editing.selected = selected;
     }
+    let all = (object.as_deref()).and_then(|object| modules.get(object.modules()));
+    (editing.shown_modules).retain(|name, _| all.is_some_and(|all| all.0.contains_key(name)));
     let module = object.and_then(|object| {
         let all = object.modules();
         let (name, _) = editing.shown_module(&modules.get(all)?.0)?;
@@ -256,10 +274,16 @@ fn follow_target(
         // Put in edits that have not settled yet, so that nothing is lost when something else is
         // selected.
         editing.flush(&mut sources, &mut modules);
-        if let Some(TextOf::Module(_, name)) = &shown {
-            editing.shown_modules.insert(name.clone());
-        }
-        editing.open = shown.map(OpenText::new);
+        editing.open = shown.map(|of| {
+            let number = match &of {
+                TextOf::Script(_) => 0,
+                TextOf::Module(_, name) => editing.number_of(name),
+            };
+            OpenText {
+                number,
+                ..OpenText::new(of)
+            }
+        });
     }
     if let Some(open) = editing.open.as_mut()
         && let Some(text) = open.of.get(&sources, &modules)
