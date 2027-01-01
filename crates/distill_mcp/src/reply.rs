@@ -1,9 +1,21 @@
-//! The answer to a command that changes the object. It says what the command did and what needs
-//! attention, instead of giving the whole status, which grows with every step.
+//! What tools answer with. The answer to a command that changes the object says what the command did
+//! and what needs attention, instead of giving the whole status, which grows with every step.
 
 use distill_protocol::{CompileError, Effect, Grid, ModelStatus, Status, StepStatus};
+use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 use serde_json::Value;
+
+/// `value` as compact JSON text. A model reads it just as well without indentation, which would
+/// double its length.
+pub fn text(value: Value) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(value.to_string())])
+}
+
+/// A result that says what went wrong.
+pub fn error(message: String) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(message)])
+}
 
 /// The answer to a command, given once its change has run. Any field with nothing to say is left
 /// out.

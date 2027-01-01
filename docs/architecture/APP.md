@@ -128,6 +128,11 @@ Every window has a control server, so that an agent can join in what a person ha
   run in another folder than the window, so the same path could otherwise mean two different
   files.
 
+Slow work is started, and asked about later. The window numbers it, does it in the order in
+which it was started, and keeps the results for a while. It is the window that keeps the
+order, because only it knows when the steps have run. A client that held back an export
+until then could send it too late, after a change that came later.
+
 A render uses a separate camera and shows only its subject, so the editor and the window's
 view do not appear in the picture. To show only a part, it narrows the lens instead of
 moving closer, because a camera close to one part could end up inside another.
@@ -140,10 +145,20 @@ outlives the server.
 
 - **It has no logic of its own.** Each tool is a call to the control server, and its schema
   comes from `distill_protocol`, so the tools always match what the app accepts.
-- **It waits for the steps to run.** A command is answered once the pipeline has settled,
-  and exports, renders and measurements are delayed until then. It also waits for an export
-  to finish, by asking the window again and again. If the agent leaves, the export still
-  finishes, so the window never has to find out whether anyone is waiting.
+- **It hands all work to the window at once**, and then asks again and again whether it is
+  done. A command is answered once the steps have run, and exports, renders and measurements
+  are delayed until then. If the agent leaves, the window still finishes the work, so it
+  never has to find out whether anyone is waiting.
+- **A tool that takes longer than a few seconds becomes a task**, if the agent's program
+  supports MCP's Tasks. The program gets an id, asks now and then how the task is doing, and
+  can cancel it, while the agent does something else. For other programs, the call waits
+  until the tool is done.
+- **A task is data, not something that runs.** It only says which work to ask which window
+  about. Where tasks are kept can therefore be changed without changing the tools. So far
+  they are only kept in the server's own memory, which is enough on the user's computer. A
+  server that runs elsewhere needs another store, so this one is behind the
+  [feature `local`](../DEVELOPING.md#cargo-features) of `distill_mcp`. A server without a
+  store offers no tasks.
 - **It says little.** The answer to a command contains what it did and what went wrong, but
   not the full status. The status grows with every step, and an agent would pay to read it
   again after every change.
@@ -152,3 +167,5 @@ outlives the server.
   because some clients cannot read resources.
 - **What only works on the agent's own computer is kept apart**, in the module `local`. A
   server that runs elsewhere would need the same tools, but another way to reach the app.
+  That includes tasks, which name a window on this computer. The module is not behind the
+  feature `local` yet, as there is no other way to reach the app so far.

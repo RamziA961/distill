@@ -6,7 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use bevy::{ecs::system::SystemParam, prelude::*, render::renderer::RenderDevice};
-use distill_bevy::{Pipeline, PipelineStatus, PipelineStep, ScriptModules, ScriptSource};
+use distill_bevy::{
+    Pipeline, PipelineStatus, PipelineStep, ScriptModules, ScriptSource, SdfPipeline,
+};
 use distill_core::{
     ModelUnit,
     object::{ObjectFile, PipelineFile, SourceFile},
@@ -82,6 +84,12 @@ pub fn settled(world: &mut World) -> bool {
     let mut statuses = world.query::<&PipelineStatus>();
     let mut statuses = statuses.iter(world).peekable();
     statuses.peek().is_some() && statuses.all(PipelineStatus::is_settled)
+}
+
+/// Whether an object is open whose steps have not settled.
+pub fn is_running(world: &mut World) -> bool {
+    let has_steps = world.query::<&SdfPipeline>().iter(world).next().is_some();
+    has_steps && !settled(world)
 }
 
 /// Fails if one of `steps` is broken, as `status` says. The model is then not what they make, so

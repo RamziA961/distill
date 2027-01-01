@@ -11,14 +11,15 @@ use distill_local::{
     connection::{WindowId, Windows},
     settings::AGENTS_OFF,
 };
-use distill_protocol::{Answer, ExportParams, NOT_READY, Request, method};
-use serde_json::Value;
+use distill_protocol::{Answer, Progress, Request, StartParams, WaitForSteps, Work, method};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 
 /// How long to wait for an answer. The app answers in its next frame, which can take long while the
 /// computer is busy.
 const PATIENCE: Duration = Duration::from_secs(120);
 
-/// How long to wait before asking again whether something is done.
+/// How long to wait before asking again whether work is done.
 const ASK_AGAIN: Duration = Duration::from_millis(50);
 
 /// Why a call gave no result.
@@ -62,9 +63,6 @@ pub enum CallError {
     /// The app answered with an error, such as a command it could not carry out.
     #[error("{0}")]
     App(String),
-    /// The app cannot carry out the command until something else is done, such as its steps.
-    #[error("{0}")]
-    NotReady(String),
     /// The answer could not be read.
     #[error("The app's answer could not be read: {0}")]
     Broken(String),
@@ -92,42 +90,69 @@ impl App {
         Ok(Self { windows, window })
     }
 
+    /// Which window this is.
+    pub fn window(&self) -> WindowId {
+        self.window
+    }
+
+    /// Whether the window is still open.
+    pub fn is_open(&self) -> bool {
+        (self.windows.open()).is_ok_and(|open| open.contains(&self.window))
+    }
+
     /// Calls `method` with `params` and returns its result.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, CallError> {
         self.call_within(PATIENCE, method, params)
     }
 
-    /// Carries out `command` and returns its final outcome. If the app is not ready for it, such as
-    /// while another export is under way, this tries again for up to [`PATIENCE`]. If the command
-    /// starts an export, it waits until that is done. While it waits, it calls `waiting` again and
-    /// again with the reason.
-    ///
-    /// There is no time limit on an export that has started, because a large model can take long,
-    /// and the export would go on anyway. If the window closes, asking it fails.
-    pub fn command(
+    /// Has the window call `method` when its turn comes, after everything that was started before.
+    /// This does not wait for it. `steps` says whether the work includes waiting for the steps.
+    pub fn start(
         &self,
-        command: Value,
+        method: &str,
+        params: Value,
+        steps: WaitForSteps,
+    ) -> Result<Work, CallError> {
+        self.ask(
+            method::START,
+            StartParams {
+                method: method.into(),
+                params: Some(params),
+                steps,
+            },
+        )
+    }
+
+    /// Waits until `work` is done, for at most `limit`, and returns how far it has got. Without a
+    /// limit, it is done. Meanwhile, this calls `waiting` again and again with what the work waits
+    /// for.
+    pub fn wait(
+        &self,
+        work: Work,
+        limit: Option<Duration>,
         mut waiting: impl FnMut(&str),
-    ) -> Result<Value, CallError> {
+    ) -> Result<Progress, CallError> {
         let started = Instant::now();
-        let outcome = loop {
-            match self.call(method::COMMAND, command.clone()) {
-                Err(CallError::NotReady(why)) if started.elapsed() < PATIENCE => waiting(&why),
-                answer => break answer?,
-            }
-            thread::sleep(ASK_AGAIN);
-        };
-        if serde_json::from_value::<ExportParams>(outcome.clone()).is_err() {
-            return Ok(outcome);
-        }
         loop {
-            let written = self.call(method::EXPORT, outcome.clone())?;
-            if !written.is_null() {
-                return Ok(written);
+            let progress = self.ask(method::WORK, work)?;
+            match &progress {
+                Progress::Waiting(why) if limit.is_none_or(|limit| started.elapsed() < limit) => {
+                    waiting(why);
+                }
+                _ => return Ok(progress),
             }
-            waiting("Exporting");
             thread::sleep(ASK_AGAIN);
         }
+    }
+
+    /// Calls `method`, with its own types for the parameters and the answer.
+    fn ask<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        params: impl Serialize,
+    ) -> Result<T, CallError> {
+        let answer = self.call(method, json!(params))?;
+        serde_json::from_value(answer).map_err(|error| CallError::Broken(error.to_string()))
     }
 
     /// Does the same as [`Self::call`], but waits for at most `patience`.
@@ -145,9 +170,6 @@ impl App {
         let connection = self.windows.connect(self.window)?;
         match connection.call(request, patience)? {
             Answer::Result(result) => Ok(result),
-            Answer::Error(error) if error.code == NOT_READY => {
-                Err(CallError::NotReady(error.message))
-            }
             Answer::Error(error) => Err(CallError::App(error.message)),
         }
     }

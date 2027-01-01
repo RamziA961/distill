@@ -18,8 +18,9 @@ use crate::{MeshReport, Operation};
 #[strum_discriminants(
     name(CommandKind),
     doc = "Which command, without its fields: read from and written as its name.",
-    derive(EnumIter, EnumString, IntoStaticStr),
-    strum(serialize_all = "snake_case")
+    derive(EnumIter, EnumString, IntoStaticStr, Serialize, Deserialize),
+    strum(serialize_all = "snake_case"),
+    serde(rename_all = "snake_case")
 )]
 pub enum Command {
     /// Starts an object with no mesh and no steps, for steps to add shapes to. The first step
@@ -406,21 +407,13 @@ pub enum Outcome {
         dir: PathBuf,
         count: usize,
     },
-    /// An export has started, and goes on by itself. This is its number, with which
-    /// [`crate::method::EXPORT`] says whether it is done.
+    /// An export has started, and goes on by itself. [`crate::method::START`] also says how it
+    /// ends. This is its number in the window.
     Exporting { export: usize },
     /// The change that was undone.
     Undone { undone: String },
     /// The change that was redone.
     Redone { redone: String },
-}
-
-/// Which export to ask about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ExportParams {
-    /// The number that the command that started it answered with.
-    pub export: usize,
 }
 
 /// A file format that a mesh can be written in.

@@ -25,14 +25,14 @@ use distill_local::{
     connection::{WindowId, Windows},
     settings::SettingsFile,
 };
-use distill_protocol::{Library, method};
+use distill_protocol::{Library, Progress, WaitForSteps, method};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     model::{
-        CallToolRequestParams, CallToolResponse, Implementation, ListResourcesResult,
-        ListToolsResult, PaginatedRequestParams, ProgressNotificationParam,
-        ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, ServerCapabilities,
-        ServerConfig,
+        CallToolRequestParams, CallToolResponse, CancelTaskParams, GetTaskParams, GetTaskResult,
+        Implementation, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
+        ProgressNotificationParam, ReadResourceRequestParams, ReadResourceResponse,
+        ReadResourceResult, ServerCapabilities, ServerConfig, UpdateTaskParams,
     },
     service::RequestContext,
     transport::stdio,
@@ -41,6 +41,7 @@ use serde_json::Value;
 
 use crate::{
     local::{App, CallError, Session},
+    tasks::Tasks,
     updates::Updates,
 };
 
@@ -48,9 +49,16 @@ mod base64;
 #[cfg(test)]
 mod evals;
 mod guides;
+mod job;
 mod local;
 mod reply;
 mod resources;
+// Without a store, a server has no tasks, and some of this is not used.
+#[cfg_attr(not(feature = "local"), expect(dead_code))]
+mod tasks;
+#[cfg(test)]
+#[cfg_attr(not(feature = "local"), expect(dead_code))]
+mod testing;
 mod tools;
 mod updates;
 
@@ -158,6 +166,7 @@ async fn serve_until_left(library: Library) -> ExitCode {
     let server = match (Distill {
         library: library.into(),
         session: session.into(),
+        tasks: tasks(),
     })
     .serve(stdio())
     .await
@@ -175,6 +184,15 @@ async fn serve_until_left(library: Library) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Where this server keeps its tasks, if it can. Without this, it offers none, and every call waits
+/// until it is done.
+fn tasks() -> Option<Arc<Tasks>> {
+    #[cfg(feature = "local")]
+    return Some(Tasks::new(tasks::MemoryStore::default()).into());
+    #[cfg(not(feature = "local"))]
+    None
 }
 
 /// Calls `method` once and prints the answer as JSON. The methods are in
@@ -205,7 +223,13 @@ pub fn call(window: Option<WindowId>, method: &str, params: &str) -> ExitCode {
 /// shell has nothing to do with an export that has only started.
 fn answer(app: &App, method: &str, params: Value) -> Result<Value, CallError> {
     match method {
-        method::COMMAND => app.command(params, |_| {}),
+        method::COMMAND => {
+            let work = app.start(method, params, WaitForSteps::No)?;
+            match app.wait(work, None, |_| {})? {
+                Progress::Done(finished) => Ok(finished.answer),
+                Progress::Waiting(why) => Err(CallError::Broken(why)),
+            }
+        }
         _ => app.call(method, params),
     }
 }
@@ -229,14 +253,35 @@ fn updates(context: RequestContext<RoleServer>) -> Updates {
 struct Distill {
     library: Arc<Library>,
     session: Arc<Session>,
+    /// The tasks, if the server offers them.
+    tasks: Option<Arc<Tasks>>,
+}
+
+impl Distill {
+    /// The tasks. Only used once rmcp has checked that the server offers them.
+    fn tasks(&self) -> Result<Arc<Tasks>, ErrorData> {
+        let none = || ErrorData::invalid_params("This server keeps no tasks.", None);
+        self.tasks.clone().ok_or_else(none)
+    }
+}
+
+/// Runs `work`, which blocks, on a thread where that is fine.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ErrorData> {
+    (tokio::task::spawn_blocking(work).await)
+        .map_err(|error| ErrorData::internal_error(error.to_string(), None))
 }
 
 impl ServerHandler for Distill {
     fn get_info(&self) -> ServerConfig {
         let capabilities = ServerCapabilities::builder()
             .enable_tools()
-            .enable_resources()
-            .build();
+            .enable_resources();
+        let capabilities = match self.tasks {
+            Some(_) => capabilities.enable_tasks().build(),
+            None => capabilities.build(),
+        };
         ServerConfig::new(capabilities)
             .with_server_info(Implementation::new("distill", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
@@ -256,15 +301,47 @@ impl ServerHandler for Distill {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let (library, session) = (self.library.clone(), self.session.clone());
+        let knows_tasks = context
+            .client_capabilities()
+            .is_some_and(|client| client.supports_tasks());
+        let tasks = self.tasks.clone().filter(|_| knows_tasks);
         let name = request.name.into_owned();
         let mut updates = updates(context);
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        tokio::task::spawn_blocking(move || {
-            tools::call(&library, &session, &name, arguments, &mut updates)
+        blocking(move || {
+            let tasks = tasks.as_deref();
+            tools::call(&library, &session, &name, arguments, &mut updates, tasks)
         })
-        .await
-        .map(Into::into)
-        .map_err(|error| ErrorData::internal_error(error.to_string(), None))
+        .await?
+    }
+
+    async fn get_task(
+        &self,
+        request: GetTaskParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<GetTaskResult, ErrorData> {
+        let (tasks, session) = (self.tasks()?, self.session.clone());
+        let task = blocking(move || tasks.get(&session, &request.task_id)).await??;
+        Ok(GetTaskResult::new(task))
+    }
+
+    /// Takes the user's answers to what a task has asked. distill's tasks never ask anything.
+    async fn update_task(
+        &self,
+        request: UpdateTaskParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        let tasks = self.tasks()?;
+        blocking(move || tasks.check(&request.task_id)).await?
+    }
+
+    async fn cancel_task(
+        &self,
+        request: CancelTaskParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        let tasks = self.tasks()?;
+        blocking(move || tasks.cancel(&request.task_id)).await?
     }
 
     async fn list_resources(

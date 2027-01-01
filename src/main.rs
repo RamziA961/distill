@@ -152,7 +152,7 @@ fn window(first: Option<First>, job: Option<Job>) -> AppExit {
         app.add_plugins((
             // The status includes how long frames take.
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
-            remote::DistillRemotePlugin,
+            remote::DistillRemotePlugin::for_user(),
         ));
     }
     match settings::users_place() {

@@ -71,7 +71,11 @@ run = [
 
 [tasks.lint-release]
 description = "Run clippy without developer overlays, which changes Bevy's features"
-run = "cargo clippy --workspace --all-targets --no-default-features -- -D warnings"
+run = [
+  "cargo clippy --workspace --all-targets --no-default-features -- -D warnings",
+  # By itself, as the app would switch its features on again.
+  "cargo clippy -p distill_mcp --all-targets --no-default-features -- -D warnings",
+]
 
 [tasks.lint-web]
 description = "Run clippy on the app as built for the browser"

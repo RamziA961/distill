@@ -1,10 +1,9 @@
 //! The exports that agents ask for. They go on in the background, so that the window does not
-//! freeze under the user, and agents ask how far one has got.
+//! freeze under the user.
 
 use std::ops::ControlFlow;
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
-use distill_bevy::SdfPipeline;
 
 use super::{
     ExportRequest, Exported,
@@ -13,7 +12,7 @@ use super::{
 use crate::{
     error::UserError,
     files::{Marks, Writer},
-    object::{Actor, settled},
+    object::{Actor, is_running},
 };
 
 /// Carries on with the exports that agents have started.
@@ -30,7 +29,8 @@ impl Plugin for AgentExportsPlugin {
 /// The exports that agents have started in this window. Each has a number, counted from 0.
 #[derive(Resource, Default)]
 pub struct AgentExports {
-    /// How the finished ones ended, by number. These are kept, as an agent may ask late.
+    /// How the finished ones ended, by number. Whoever has started one looks here
+    /// until it is done.
     finished: Vec<Result<Exported, UserError>>,
     /// The one that is under way, which has the next number.
     under_way: Option<Background<Finished>>,
@@ -63,8 +63,7 @@ pub fn start_for_agent(
     request: ExportRequest,
     overwrite: bool,
 ) -> Result<usize, UserError> {
-    let has_steps = world.query::<&SdfPipeline>().iter(world).next().is_some();
-    if has_steps && !settled(world) {
+    if is_running(world) {
         return Err(UserError::not_ready("The steps are still running."));
     }
     let exports = world.resource::<AgentExports>();

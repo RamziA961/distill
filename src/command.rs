@@ -201,7 +201,7 @@ fn carry_out(world: &mut World, command: Command, by: Actor) -> Result<Outcome, 
 }
 
 /// Exports what `request` asks for. For an agent, this only starts the export, so that the window
-/// keeps drawing for the user, and the outcome has the number to ask about it with.
+/// keeps drawing for the user. The outcome has its number in [`output::AgentExports`].
 fn export(
     world: &mut World,
     request: ExportRequest,

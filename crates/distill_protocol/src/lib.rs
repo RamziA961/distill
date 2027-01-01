@@ -27,10 +27,11 @@ mod paths;
 mod shape;
 mod status;
 mod view;
+mod work;
 
 pub use command::{
-    Command, CommandKind, CommandSchema, Effect, ExportParams, LengthUnit, MeshFormat, NewValue,
-    Outcome, Side, SliceKind, ValueUnit, command_schemas,
+    Command, CommandKind, CommandSchema, Effect, LengthUnit, MeshFormat, NewValue, Outcome, Side,
+    SliceKind, ValueUnit, command_schemas,
 };
 pub use library::{Library, LibraryModule, LibraryStep};
 pub use measure::{Hit, MEASURE_LIMIT, MeasureParams, Measurement, Ray, Region, Size};
@@ -46,18 +47,23 @@ pub use view::{
     Axis, CameraParams, CameraState, Lighting, PreviewMode, RenderParams, Screenshot,
     ScreenshotParams, SectionParams, SectionState, Subject, ViewParams, ViewState,
 };
+pub use work::{Finished, Progress, StartParams, WaitForSteps, Work};
 
 /// The control server's methods.
 pub mod method {
     /// Gives the app's status. Takes [`crate::StatusParams`] and answers with [`crate::Status`].
     pub const STATUS: &str = "distill/status";
     /// Carries out a [`crate::Command`] and answers with its [`crate::Outcome`]. For an export, this
-    /// is [`crate::Outcome::Exporting`], and [`EXPORT`] has the rest.
+    /// only says that it has started. To hear how it ends, use [`START`].
     pub const COMMAND: &str = "distill/command";
-    /// Says how an export ended that a [`crate::Command`] started. Takes [`crate::ExportParams`]
-    /// and answers with the [`crate::Outcome`], or with nothing while the export is under way. If
-    /// the export failed, the answer is the error.
-    pub const EXPORT: &str = "distill/export";
+    /// Calls another method when its turn comes, after everything else that was started before.
+    /// Takes [`crate::StartParams`] and answers at once with [`crate::Work`]. The work goes on by
+    /// itself, whether or not anyone asks about it.
+    pub const START: &str = "distill/start";
+    /// Says how far work has got that [`START`] has started. Takes [`crate::Work`] and answers with
+    /// [`crate::Progress`]. If the work failed, the answer is the error. It can be asked again after
+    /// the work is done, until the app has done a few hundred other things.
+    pub const WORK: &str = "distill/work";
     /// Writes a picture of the window to a PNG. Takes [`crate::ScreenshotParams`] and answers
     /// with [`crate::Screenshot`].
     pub const SCREENSHOT: &str = "distill/screenshot";
@@ -89,7 +95,7 @@ pub const COMMAND_FAILED: i16 = 1;
 pub const REFUSED: i16 = 2;
 
 /// The error code for a command that the app cannot carry out until something else is done, such
-/// as the steps or another export. Send the command again until it succeeds.
+/// as the steps or another export. [`method::START`] waits for that by itself.
 pub const NOT_READY: i16 = 3;
 
 /// The JSON schema of `T`, with every type it uses written out in place, for clients that need a
