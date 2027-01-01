@@ -1,13 +1,11 @@
 //! Measures how long a compute pass takes on the GPU, using timestamps that are written at its
 //! start and end.
 
-use std::{
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::{sync::OnceLock, time::Duration};
 
 use crate::{
     ReadbackError,
+    arrival::Mapped,
     wgpu_helpers::{buffer, readback_buffer},
 };
 
@@ -28,8 +26,8 @@ pub struct PassTimer {
     read: wgpu::Buffer,
     /// The length of one timestamp tick, in nanoseconds.
     period: f32,
-    /// Set once `read` is mapped, or once mapping it has failed.
-    mapped: Arc<OnceLock<Result<(), wgpu::BufferAsyncError>>>,
+    /// Whether `read` can be read.
+    mapped: Mapped,
     /// The measured time, once it has been read.
     took: OnceLock<Duration>,
 }
@@ -54,7 +52,7 @@ impl PassTimer {
             ),
             read: readback_buffer(device, "distill pass timer read", SIZE),
             period: queue.get_timestamp_period(),
-            mapped: Arc::new(OnceLock::new()),
+            mapped: Mapped::new(),
             took: OnceLock::new(),
         })
     }
@@ -102,10 +100,12 @@ impl PassTimer {
     /// Starts reading the timestamps. Call this once the encoder given to [`Self::resolve`] is
     /// submitted.
     pub fn start_reading(&self) {
-        let mapped = self.mapped.clone();
-        self.read
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| _ = mapped.set(result));
+        self.mapped.map(&self.read);
+    }
+
+    /// Waits until [`Self::took`] gives the time.
+    pub(crate) async fn wait(&self, device: &wgpu::Device) -> Result<(), ReadbackError> {
+        self.mapped.wait(device).await.map(|_| ())
     }
 
     /// How long the passes took. This is `None` until the GPU has run them, and an error if the

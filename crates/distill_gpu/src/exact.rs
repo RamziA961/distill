@@ -36,9 +36,9 @@ const POINTS_AT_ONCE: usize = 1 << 20;
 /// The exact surface of a model that starts without a mesh, and whose steps are all scripts.
 ///
 /// Build it with [`Self::new`] for the steps as they are, and make a mesh with [`Self::mesh`], or
-/// ask for distances with [`Distances::at`]. Both wait for the GPU many times, so run them where
-/// waiting is fine, and never on the thread that draws. They pause after each wait, so they can be
-/// stopped by dropping them.
+/// ask for distances with [`Distances::at`]. Both wait for the GPU many times. On a desktop, that holds
+/// up the thread, so never run them on the one that draws. In a browser, the page goes on drawing
+/// while they wait. They pause after each wait, so they can be stopped by dropping them.
 pub struct ExactSurface {
     runner: Runner,
     steps: Vec<Step>,
