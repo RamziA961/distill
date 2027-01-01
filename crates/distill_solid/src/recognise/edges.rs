@@ -38,10 +38,7 @@ impl Draft<'_> {
                 self.list[*face as usize].area += area;
             }
         }
-        let left =
-            (self.samples.net).groups(|sample| self.of[sample as usize].is_none().then_some(()));
-        let mut unrecognised: Vec<Place> = (left.iter()).map(|group| self.place(group)).collect();
-        unrecognised.sort_by(|a, b| b.area.total_cmp(&a.area));
+        let unrecognised = self.places();
         (self.list, self.of, unrecognised)
     }
 
@@ -112,19 +109,5 @@ impl Draft<'_> {
         let (face, off) = near.iter().min_by(|a, b| a.1.total_cmp(&b.1))?;
         let is_at_edge = near.iter().filter(|(_, off)| *off < at_edge).count() > 1;
         (is_at_edge || *off < self.samples.precision).then_some(*face)
-    }
-
-    fn place(&self, samples: &[u32]) -> Place {
-        let middle = self.samples.patch(samples).middle();
-        let nearest = (samples.iter())
-            .map(|sample| self.samples.points[*sample as usize])
-            .min_by(|a, b| {
-                a.distance_squared(middle)
-                    .total_cmp(&b.distance_squared(middle))
-            });
-        Place {
-            point: nearest.expect("at least one sample"),
-            area: self.samples.area(samples),
-        }
     }
 }

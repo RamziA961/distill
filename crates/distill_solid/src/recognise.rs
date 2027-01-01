@@ -11,6 +11,7 @@
 //! 5. [`tidy`] makes the faces agree with each other. It joins the parts of one face, and turns
 //!    narrow faces around the axis of larger ones.
 //! 6. [`edges`] makes the borders between the faces follow the edges of the model.
+//! 7. [`places`] says what is left over, and why no face was found there.
 //!
 //! Until step 6, a sample only has a face if it was proved to lie on it. All of this changes a
 //! [`draft::Draft`], and [`Faces`] is the finished answer.
@@ -19,6 +20,7 @@ mod bend;
 mod draft;
 mod edges;
 mod grow;
+mod places;
 mod search;
 mod strips;
 mod tidy;
@@ -26,7 +28,7 @@ mod tidy;
 #[cfg(test)]
 mod tests;
 
-use distill_core::{Distances, TriangleMesh};
+use distill_core::{Aabb, Distances, TriangleMesh};
 use glam::DVec3;
 
 use crate::{net::Net, samples::Samples, surface::Surface};
@@ -89,8 +91,22 @@ pub struct Face {
 pub struct Place {
     /// A point on it.
     pub point: DVec3,
+    /// The box around it.
+    pub bounds: Aabb,
     /// The area, in square model units.
     pub area: f64,
+    pub cause: Cause,
+}
+
+/// Why a place has no face. Each needs another change to the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// It is narrower than a voxel, so there are not enough triangles to tell what it is.
+    TooSmall,
+    /// It goes on smoothly into the faces beside it, as where two shapes melt into each other.
+    SoftSeam,
+    /// It is neither flat nor round, and ends at edges. Gear teeth, threads and ovals are like that.
+    FreeShape,
 }
 
 impl Faces {

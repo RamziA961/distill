@@ -67,5 +67,7 @@ is narrower than a voxel can be missing from both the mesh and the faces.
   fit, there is no file, but a list of places that are in the way. It can be incomplete,
   because each stage needs the one before: corners are not looked for until every face is
   known. A file with a part missing would look right until someone made it.
+- **What is in the way comes with what usually helps.** Both are made from the same few
+  kinds of problems, so the app can also count them, or show where they are.
 - **The writer is our own.** It needs about thirty kinds of entries. The libraries that
   write STEP files bring a whole CAD kernel, which is large, above all for the website.

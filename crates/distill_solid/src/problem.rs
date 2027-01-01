@@ -2,13 +2,13 @@
 
 use glam::DVec3;
 
-use crate::recognise::Place;
+use crate::recognise::{Cause, Place};
 
 /// Why there is no solid of a model.
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum Problem {
     /// A place lies on no known surface.
-    #[error("The surface at {} is neither flat nor round.", at(&.0.point))]
+    #[error("{}", describe(.0))]
     NotRecognised(Place),
     /// There is nothing to build.
     #[error("The model is empty.")]
@@ -21,18 +21,17 @@ pub enum Problem {
     )]
     Open(DVec3),
     /// The faces around a corner do not meet in one point.
-    #[error("The faces around the corner at {} do not meet.", at(.0))]
+    #[error("The faces around the corner at {} do not meet in one point.", at(.0))]
     Corner(DVec3),
     /// The two faces beside an edge do not meet along a curve.
-    #[error("The faces beside the edge at {} do not meet.", at(.0))]
+    #[error("The faces beside the edge at {} do not meet along one curve.", at(.0))]
     Edge(DVec3),
     /// Two edges of a face cross there.
-    #[error("Two edges cross at {}.", at(.0))]
+    #[error("Two edges of a face cross at {}.", at(.0))]
     Crossing(DVec3),
-    /// The model is not where the face is. Something there is too small to be recognised.
+    /// The model is not where the face is.
     #[error(
-        "The model is {by:.1e} away from its face at {}. There may be a detail that is too small \
-         for this resolution.",
+        "The model is {by:.2e} away from the face that was found at {}.",
         at(point)
     )]
     Off {
@@ -44,8 +43,64 @@ pub enum Problem {
     #[error("The model gives no distance at {}.", at(.0))]
     Unclear(DVec3),
     /// The model has a surface there, and the solid has no face.
-    #[error("The model has a detail at {} that is too small for this resolution.", at(.0))]
+    #[error("The model has a detail at {} that no face was found for.", at(.0))]
     Missing(DVec3),
+}
+
+impl Problem {
+    /// What usually solves it. It is the same for all problems of one kind, so it only has to be
+    /// said once for them.
+    pub fn help(&self) -> &'static str {
+        match self {
+            Self::NotRecognised(place) => match place.cause {
+                Cause::TooSmall => {
+                    "Use a higher resolution, or make the detail larger or remove it."
+                }
+                Cause::SoftSeam => {
+                    "Use a round fillet instead of a soft seam. If it is round already, use a \
+                     higher resolution, as its radius has to be about four voxels."
+                }
+                Cause::FreeShape => {
+                    "Only flat sides, cylinders, cones, balls and rings can be written. Use those \
+                     instead, such as a round hole for an oval one. Gear teeth, threads and \
+                     twisted shapes cannot be written."
+                }
+            },
+            Self::Empty => "Add a shape.",
+            Self::Open(_) => {
+                "Two parts may touch there in only a point or a line. Move them apart, or further \
+                 into each other."
+            }
+            Self::Corner(_) | Self::Edge(_) | Self::Crossing(_) => {
+                "A fillet or bevel may end exactly on another edge. Make one of them a little \
+                 larger or smaller. A higher resolution can also help."
+            }
+            Self::Off { .. } | Self::Missing(_) => {
+                "A detail there may be too small. Use a higher resolution, or make the detail \
+                 larger or remove it."
+            }
+            Self::Unclear(_) => {
+                "A script does not calculate a number there. It may divide by zero, or take the \
+                 root of a negative number."
+            }
+        }
+    }
+}
+
+fn describe(place: &Place) -> String {
+    let what = match place.cause {
+        Cause::TooSmall => "is too small for this resolution",
+        Cause::SoftSeam => "is a soft seam, which is neither flat nor round",
+        Cause::FreeShape => "is neither flat nor round",
+    };
+    let size = place.bounds.extent();
+    format!(
+        "The surface at {} {what}. That area is {:.2} x {:.2} x {:.2} large.",
+        at(&place.point),
+        size.x,
+        size.y,
+        size.z
+    )
 }
 
 fn at(point: &DVec3) -> String {
