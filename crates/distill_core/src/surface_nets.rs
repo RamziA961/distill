@@ -204,6 +204,7 @@ fn edge_quad(
 mod tests {
     use std::collections::HashMap;
 
+    use super::sheets::{unclear_sides, upper_side};
     use super::*;
     use crate::random::Random;
     use crate::{geometry::Aabb, grid::SdfGrid, sparse::SparseField};
@@ -328,8 +329,7 @@ mod tests {
     }
 
     /// In noise, a cell can have any of its corners in the solid, whatever the cells beside it have.
-    #[test]
-    fn noise_has_two_triangles_at_every_edge() {
+    fn noise() -> (SdfGrid, Vec<f32>) {
         let bounds = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
         let grid = SdfGrid::fit(&bounds, 40, 2).unwrap();
         let mut random = Random(1);
@@ -341,7 +341,35 @@ mod tests {
                 if at_side.any() { 1.0 } else { number - 0.5 }
             })
             .collect();
+        (grid, values)
+    }
+
+    #[test]
+    fn noise_has_two_triangles_at_every_edge() {
+        let (grid, values) = noise();
         assert_closed_and_oriented(&mesh(&grid, &values));
+    }
+
+    /// An exact mesh can join any of the sides that the grid leaves unclear.
+    #[test]
+    fn noise_with_joined_sides_has_two_triangles_at_every_edge() {
+        let (grid, values) = noise();
+        let field = Field::new(grid, &values).unwrap();
+        let crossed = crossed_cells(&field);
+        let mut random = Random(2);
+        let mut joined = JoinedSides::default();
+        let mut count = 0;
+        for &(cell, solid) in &crossed {
+            for axis in 0..3 {
+                let is_unclear = unclear_sides(solid) >> upper_side(axis) & 1 == 1;
+                if is_unclear && random.number() < 0.5 {
+                    joined.switch(cell, axis);
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 1000, "only {count} sides were joined");
+        assert_closed_and_oriented(&SurfaceNet::new(&field, &crossed, joined).into_mesh());
     }
 
     /// Two balls that nearly touch have cells that both pass through. Each then has a vertex of its

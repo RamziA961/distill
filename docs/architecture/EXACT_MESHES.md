@@ -53,7 +53,9 @@ flowchart LR
   too. If they shared one, triangles would stretch across the gap as spikes.
 - **Every edge has two triangles.** Slicers and CAD programs need this to tell what is
   inside. In rare places four would meet at one, and the mesh then joins or parts the solid
-  there. Only where the box cuts a model off is the mesh open.
+  there, even if the model says otherwise. So a rod or the tip of a rim that is only about a
+  voxel thick can still break into specks. Only where the box cuts a model off is the mesh
+  open.
 - **The model says where a thin rim goes on.** Where solid corners of the grid lie across
   from each other, the grid cannot tell whether the solid goes on between them. The usual
   mesh leaves a gap, because separate parts must not grow together. In a thin rim, that

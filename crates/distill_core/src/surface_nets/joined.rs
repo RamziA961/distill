@@ -11,13 +11,16 @@
 //! of its lines the other way cuts the loop in two, so each line gets a sheet and a vertex of its own,
 //! in both cells. This is done for one side after another: a second change could connect two loops
 //! again, if the first has already cut the sheet.
+//!
+//! This comes before what the model says. Where the solid is only one voxel wide at such a side, it is
+//! parted there, even if the model joins it.
 
 use glam::UVec3;
 use rustc_hash::FxHashMap;
 
 use super::{
     CrossedCell,
-    sheets::{edges_of_sheets, edges_of_side, unclear_sides},
+    sheets::{edges_of_sheets, edges_of_side, lower_side, upper_side},
 };
 
 /// The sides where the lines go around the air. For each cell that has any, there is a bit for each of
@@ -34,17 +37,21 @@ impl JoinedSides {
     /// Joins the side between `cell` and the next one along `axis`, or leaves a gap there if it was
     /// joined. Both cells then have the same lines on it.
     pub(super) fn switch(&mut self, cell: UVec3, axis: usize) {
-        *self.0.entry(cell).or_default() ^= 1 << (2 * axis + 1);
-        *self.0.entry(next_along(cell, axis)).or_default() ^= 1 << (2 * axis);
+        *self.0.entry(cell).or_default() ^= 1 << upper_side(axis);
+        *self.0.entry(next_along(cell, axis)).or_default() ^= 1 << lower_side(axis);
     }
 
-    /// The same, but switched wherever four triangles would meet at one edge. `crossed` are all cells
-    /// that the surface passes through.
+    /// Switches the sides where four triangles would meet at one edge, and gives back all sides that
+    /// are joined then. `crossed` are all cells that the surface passes through.
     pub(super) fn without_crowded_edges(mut self, crossed: &[CrossedCell]) -> Self {
         // There are only so many ways for the corners to be solid, so each is worked out once.
-        let unclear: Vec<u8> = (0..=u8::MAX).map(unclear_sides).collect();
+        let usually_crowded: Vec<bool> = (0..=u8::MAX).map(|solid| is_crowded(solid, 0)).collect();
+        // Switching a side only ever cuts sheets, so no other cell can become crowded later.
         let mut cells: Vec<CrossedCell> = (crossed.iter().copied())
-            .filter(|&(_, solid)| unclear[usize::from(solid)] != 0)
+            .filter(|&(cell, solid)| match self.of(cell) {
+                0 => usually_crowded[usize::from(solid)],
+                joined => is_crowded(solid, joined),
+            })
             .collect();
         // The same surface gives the same mesh, in whichever order its cells were found.
         cells.sort_unstable_by_key(|(cell, _)| cell.to_array());
@@ -56,9 +63,8 @@ impl JoinedSides {
                 let Some(&next_corners) = solid.get(&next) else {
                     continue;
                 };
-                let (last, first) = (2 * axis + 1, 2 * axis);
-                if is_crossed_twice(corners, self.of(cell), last)
-                    && is_crossed_twice(next_corners, self.of(next), first)
+                if is_crossed_twice(corners, self.of(cell), upper_side(axis))
+                    && is_crossed_twice(next_corners, self.of(next), lower_side(axis))
                 {
                     self.switch(cell, axis);
                 }
@@ -72,6 +78,11 @@ impl JoinedSides {
 fn next_along(mut cell: UVec3, axis: usize) -> UVec3 {
     cell[axis] += 1;
     cell
+}
+
+/// Whether one sheet has both lines on any side of a cell.
+fn is_crowded(solid: u8, joined: u8) -> bool {
+    (0..6).any(|side| is_crossed_twice(solid, joined, side))
 }
 
 /// Whether one sheet has both lines on this side of a cell, and so crosses all four of its edges.

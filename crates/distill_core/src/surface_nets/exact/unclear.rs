@@ -11,10 +11,14 @@ use glam::Vec3;
 use crate::{
     Distances, SdfGrid,
     distances::Probe,
-    surface_nets::{CrossedCell, joined::JoinedSides, sheets::unclear_sides},
+    surface_nets::{
+        CrossedCell,
+        joined::JoinedSides,
+        sheets::{unclear_sides, upper_side},
+    },
 };
 
-/// The sides between two of the `crossed` cells of `grid` that have solid in the middle.
+/// The unclear sides of the `crossed` cells of `grid` that have solid in the middle.
 pub(super) async fn sides_with_solid<S: Distances>(
     grid: &SdfGrid,
     crossed: &[CrossedCell],
@@ -25,7 +29,7 @@ pub(super) async fn sides_with_solid<S: Distances>(
         .flat_map(|&(cell, solid)| {
             let unclear = unclear_sides(solid);
             (0..3)
-                .filter(move |axis| unclear >> (2 * axis + 1) & 1 == 1)
+                .filter(move |axis| unclear >> upper_side(*axis) & 1 == 1)
                 .map(move |axis| (cell, axis))
         })
         .collect();
