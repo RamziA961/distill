@@ -97,18 +97,19 @@ it out in `src/cli/mesh.rs`.
 
 ## A library function for scripts
 
-1. Write the function in the module where it belongs, in `crates/distill_gpu/src/shaders/`:
-   `sdf` for shapes and booleans, `space` for moving points, `noise` for noise, `pattern`
-   for texturing, `lattice` for filling a model with rods or walls, or `script` for reading
-   the field. Document it with `///`: what it does, its parameters and their units, and
-   whether its output is still a true distance. Then give at least one example between two
-   lines of three backticks. An example is the body of a script's `sdf`, and can use any
-   library function without importing it. Documented functions appear in the app and in the
-   reference for script authors, so use plain `//` for helpers. The tests fail if a
-   description or an example is missing, or if an example does not compile.
-2. If you add a new module, add it to `SCRIPT_MODULES` (`shaders/reference.rs`) and to the
-   two lists in `shaders.rs`: the files, and the shaders that have a page in the Rust docs.
-   Start the module with a comment that says what it is for, as this is what the page shows.
+1. Write the function in the module where it belongs, in
+   `crates/distill_script/src/shaders/`: `sdf` for shapes and booleans, `space` for moving
+   points, `noise` for noise, `pattern` for texturing, `lattice` for filling a model with
+   rods or walls, or `script` for reading the field. Document it with `///`: what it does,
+   its parameters and their units, and whether its output is still a true distance. Then
+   give at least one example between two lines of three backticks. An example is the body of
+   a script's `sdf`, and can use any library function without importing it. Documented
+   functions appear in the app and in the reference for script authors, so use plain `//`
+   for helpers. The tests fail if a description or an example is missing, or if an example
+   does not compile.
+2. If you add a new module, add it to `SCRIPT_MODULES` (`shaders/reference.rs`) and to
+   `LIBRARY` (`shaders.rs`). Start the module with a comment that says what it is for, as
+   this is what its page in the Rust docs shows.
 3. Test the function on a GPU in `crates/distill_gpu/tests/gpu/scripts.rs`, against the same
    formula on the CPU.
 4. If the function distorts distances, add it to the list of functions that do in
@@ -123,8 +124,8 @@ it out in `src/cli/mesh.rs`.
    is shown when you hover over its name.
 2. If the value of an `override` depends on the model, put an attribute such as
    `@starts_at(bottom + 0.02 * height)` before it. `Places` in
-   `crates/distill_gpu/src/attributes.rs` lists the positions and sizes you can use. If an
-   `override` is a choice, put an attribute such as `@choices(Union, Subtraction)` before
+   `crates/distill_script/src/attributes.rs` lists the positions and sizes you can use. If
+   an `override` is a choice, put an attribute such as `@choices(Union, Subtraction)` before
    it, which names the values 0, 1 and so on. If some values cannot work, such as a length
    below 0, put `@min(0.0)` or `@max(0.5 * size)` before it. Keep these for what cannot
    work: agents are refused a value past them. Work a limit out from the same measure as the

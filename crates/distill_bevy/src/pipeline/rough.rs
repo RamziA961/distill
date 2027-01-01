@@ -21,7 +21,8 @@ use bevy::{
     render::renderer::{RenderDevice, RenderQueue},
 };
 use distill_core::SdfGrid;
-use distill_gpu::{CornerExtent, ExtentCheck, ExtentProbe, Reads, shaders::ShaderError};
+use distill_gpu::{CornerExtent, ExtentCheck, ExtentProbe, Reads};
+use distill_script::shaders::ShaderError;
 
 use super::{
     corners::{Bands, CornersCounts, CornersPlan, CornersRun, Gpu},

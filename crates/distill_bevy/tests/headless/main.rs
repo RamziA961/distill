@@ -259,7 +259,7 @@ fn step_with(app: &mut App, text: &str, values: &[(&str, f64)]) -> PipelineStep 
 
 fn with_values(text: &str, values: &[(&str, f64)]) -> String {
     values.iter().fold(text.to_string(), |text, (name, value)| {
-        distill_gpu::set_value(&text, &default(), None, name, *value).unwrap()
+        distill_script::set_value(&text, &default(), None, name, *value).unwrap()
     })
 }
 

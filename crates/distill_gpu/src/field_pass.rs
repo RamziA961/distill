@@ -2,12 +2,13 @@
 //! field that writes what it finds into a few words. The words start at zero, and are copied out
 //! so that they can be read back without waiting.
 
+use distill_script::shaders::{ShaderError, ShaderFile};
 use glam::UVec3;
 
 use crate::{
     SparseSdf,
     compiling::compile,
-    shaders::{self, ShaderError, ShaderFile},
+    shaders,
     wgpu_helpers::{
         buffer, buffer_group, group_layout, pipeline, pipeline_layout, read_write, readback_buffer,
         shader,

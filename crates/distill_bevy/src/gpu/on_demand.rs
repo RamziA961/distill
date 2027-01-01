@@ -11,7 +11,7 @@ use bevy::{
     render::{RenderApp, renderer::RenderDevice},
     tasks::{AsyncComputeTaskPool, ConditionalSendFuture, Task},
 };
-use distill_gpu::shaders::ShaderError;
+use distill_script::shaders::ShaderError;
 
 /// Something that takes long to make, so it is only made once it is needed, in the background. If
 /// this is dropped before it is made, the work stops as soon as it can.

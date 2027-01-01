@@ -2,7 +2,7 @@
 //! function. Each is shown with what it does, how to call it, and examples.
 
 use bevy_egui::egui;
-use distill_gpu::shaders::{Function, PACKAGE, example_script, functions};
+use distill_script::shaders::{Function, PACKAGE, example_script, functions};
 
 use crate::ui::{
     editor::{highlight, search::found, text_field::text_field},
@@ -313,7 +313,7 @@ mod tests {
         );
         let example = click(&ctx, &mut shown, COPY_EXAMPLE).expect("it is copied");
         assert!(example.starts_with("import distill::sdf::"), "{example}");
-        distill_gpu::Script::compile(&example).unwrap_or_else(|e| panic!("{e}"));
+        distill_script::Script::compile(&example).unwrap_or_else(|e| panic!("{e}"));
 
         click(&ctx, &mut shown, "sphere");
         let (written, _) = draw(&ctx, &mut shown, Vec::new());

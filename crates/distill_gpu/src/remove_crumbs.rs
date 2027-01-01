@@ -2,12 +2,12 @@
 //! `remove_crumbs.wesl` lists the passes and explains the words used here.
 
 use distill_core::SdfGrid;
+use distill_script::shaders::ShaderError;
 
 use crate::{
     Banded, SparseSdf, StepRunner, TrueDistances,
     compiling::compile,
-    shaders::{self, ShaderError},
-    sparse,
+    shaders, sparse,
     step::{BrickWriter, Writer},
     step_scratch,
     step_work::{Dispatch, Over, StepWork},

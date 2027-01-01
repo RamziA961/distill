@@ -77,7 +77,7 @@ pub fn rename_module(
     }
     check_new_name(&to, opened.modules).map_err(|why| refused(&why))?;
     let renamed = |text: &str, of: &dyn std::fmt::Display| {
-        distill_gpu::with_module_renamed(text, &from, &to).ok_or_else(|| {
+        distill_script::with_module_renamed(text, &from, &to).ok_or_else(|| {
             refused(&format!(
                 "{of} mentions it and has a syntax error, so fix that first"
             ))
@@ -148,7 +148,7 @@ fn free_name(opened: &Opened) -> String {
 
 /// Fails with the reason if a module cannot be called `name`, or if one of `modules` is already.
 fn check_new_name(name: &str, modules: &BTreeMap<String, String>) -> Result<(), String> {
-    distill_gpu::check_module_name(name).map_err(|error| error.to_string())?;
+    distill_script::check_module_name(name).map_err(|error| error.to_string())?;
     match modules.contains_key(name) {
         true => Err(format!("there is already a module `{name}`")),
         false => Ok(()),

@@ -11,7 +11,7 @@ use distill_core::{
     ModelUnit,
     object::{BuiltIn, Operation},
 };
-use distill_gpu::ScriptValues;
+use distill_script::ScriptValues;
 
 use super::{
     Pipeline, PipelineStep, SdfPipeline, StepKind,
@@ -31,7 +31,7 @@ pub(super) enum StepKey {
         script: AssetId<ScriptSource>,
         revision: u64,
         /// Versions of a script that only differ in their values share this number: see
-        /// [`distill_gpu::Script::wording`].
+        /// [`distill_script::Script::wording`].
         wording: u64,
         /// The values that the script loads as it runs. If any other value changes, the script
         /// gets a new revision.
@@ -377,7 +377,7 @@ impl PipelineAssets<'_> {
 
 #[cfg(test)]
 mod tests {
-    use distill_gpu::Script;
+    use distill_script::Script;
 
     use super::*;
 

@@ -7,7 +7,6 @@ use distill_core::{Aabb, BAND_VOXELS, BRICK, Bvh, Field, SdfGrid, SparseField};
 use distill_gpu::{
     Band, BrickTally, ScriptStep, SparseSdf, StepCount, StepRunner, Voxelizer, read_sparse,
 };
-use futures_lite::future::block_on;
 use glam::{UVec3, Vec3};
 
 use super::SHELL;
@@ -35,10 +34,8 @@ impl Pipeline {
             .iter()
             .map(|(source, values, band)| {
                 let script = compiled(source);
-                let step = script
-                    .values(values)
-                    .and_then(|values| block_on(ScriptStep::new(device, &runner, &script, values)))
-                    .unwrap_or_else(|e| panic!("{e}"));
+                let values = script.values(values).unwrap_or_else(|e| panic!("{e}"));
+                let step = made(ScriptStep::new(device, &runner, &script, values));
                 (step, *band)
             })
             .collect();

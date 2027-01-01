@@ -4,26 +4,23 @@
 //! a shader can be read about there too. Its page has the comment at the top of the shader, which
 //! says how it works, and then its code.
 //!
-//! # Adding a shader
-//!
-//! Start the shader with a comment that says what it does, and add its name to the list in the
-//! crate's `src/shaders.rs`. A test fails if it is not in the list.
+//! Every shader in the crate's folder gets a page, so start each with a comment that says what it
+//! does.
 //!
 //! # How it works
 //!
-//! The crate's `build.rs` calls [`write()`], which saves each page as a Markdown file:
+//! Only a Rust item can have a page. The crate's `build.rs` therefore calls [`write()`], which saves
+//! a file of Rust code with an empty module for each shader, which has the page as its docs:
 //!
 //! ```no_run
 //! distill_build::shader_pages::write("src/shaders");
 //! ```
 //!
-//! Only a Rust item can have a page, so the crate has an empty module for each shader, with the
-//! file as its docs. These modules only exist while the docs are built:
+//! The crate includes that file where the pages should be. The modules only exist while the docs are
+//! built:
 //!
 //! ```ignore
-//! #[cfg(doc)]
-//! #[doc = include_str!(concat!(env!("OUT_DIR"), "/sparse.md"))]
-//! pub mod sparse {}
+//! include!(concat!(env!("OUT_DIR"), "/shader_pages.rs"));
 //! ```
 
 use std::{env, fs, path::Path};
@@ -31,39 +28,48 @@ use std::{env, fs, path::Path};
 /// Saves a page for each shader in `folder`, and in the folders inside it. Call this from a build
 /// script.
 ///
-/// `folder` is relative to the crate. The pages go to the folder that Cargo gives the build script
-/// for its files, `OUT_DIR`. They are named after the shaders:
+/// `folder` is relative to the crate. The pages go to `shader_pages.rs`, in the folder that Cargo
+/// gives the build script for its files, `OUT_DIR`. They are named after the shaders:
 ///
 /// | Shader | Page |
 /// | --- | --- |
-/// | `sparse.wesl` | `sparse.md` |
-/// | `raymarcher.frag.wesl` | `raymarcher.md` |
-/// | `raymarch/ray.wesl` | `raymarch_ray.md` |
+/// | `sparse.wesl` | `sparse` |
+/// | `raymarcher.frag.wesl` | `raymarcher` |
+/// | `raymarch/ray.wesl` | `raymarch_ray` |
 ///
 /// # Panics
 ///
-/// If a shader cannot be read or a page cannot be saved, which stops the build.
+/// If a shader cannot be read or the pages cannot be saved, which stops the build.
 pub fn write(folder: &str) {
     println!("cargo::rerun-if-changed={folder}");
-    write_all(Path::new(folder), "");
+    let mut modules = Vec::new();
+    add_modules(Path::new(folder), "", &mut modules);
+    // The system lists the files in any order.
+    modules.sort();
+    let out = env::var("OUT_DIR").expect("Cargo sets OUT_DIR");
+    let file = Path::new(&out).join("shader_pages.rs");
+    fs::write(file, modules.concat()).expect("the pages can be written");
 }
 
-/// Makes a page of each shader in `folder`. Their names start with `prefix`.
-fn write_all(folder: &Path, prefix: &str) {
-    let out = env::var("OUT_DIR").expect("Cargo sets OUT_DIR");
+/// Adds a module to `modules` for each shader in `folder`. Their names start with `prefix`.
+fn add_modules(folder: &Path, prefix: &str, modules: &mut Vec<String>) {
     for entry in fs::read_dir(folder).expect("the shaders' folder can be read") {
         let path = entry.expect("the shaders' folder can be read").path();
         let file = path.file_name().expect("a file has a name");
         let file = file.to_str().expect("a shader's name is plain text");
         if path.is_dir() {
-            write_all(&path, &format!("{prefix}{file}_"));
+            add_modules(&path, &format!("{prefix}{file}_"), modules);
         } else if let Some(name) = file.strip_suffix(".wesl") {
             let name = name.trim_end_matches(".frag");
             let shader = fs::read_to_string(&path).expect("a shader can be read");
-            let page = Path::new(&out).join(format!("{prefix}{name}.md"));
-            fs::write(page, page_of(file, &shader)).expect("a page can be written");
+            modules.push(module(&format!("{prefix}{name}"), &page_of(file, &shader)));
         }
     }
+}
+
+/// The code of an empty module that has `page` as its docs.
+fn module(name: &str, page: &str) -> String {
+    format!("#[cfg(doc)]\n#[doc = {page:?}]\npub mod {name} {{}}\n")
 }
 
 /// The page of `shader`, which is in the file `name`. Rust's docs call it a module and link to
@@ -115,7 +121,7 @@ fn top_comment(shader: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::page_of;
+    use super::{module, page_of};
 
     #[test]
     fn a_page_has_the_comment_and_then_the_code() {
@@ -128,6 +134,14 @@ mod tests {
             "**Shader:** A ball.\n\nIt is round.\n\n\
              <details><summary>The code of <code>ball.wesl</code></summary>\n\n\
              ````wgsl\nfn ball() {}\n````\n\n</details>\n"
+        );
+    }
+
+    #[test]
+    fn a_module_has_the_page_as_its_docs() {
+        assert_eq!(
+            module("ball", "A \"ball\".\n"),
+            "#[cfg(doc)]\n#[doc = \"A \\\"ball\\\".\\n\"]\npub mod ball {}\n"
         );
     }
 

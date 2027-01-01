@@ -17,8 +17,9 @@ mod voxelize;
 
 use distill_core::{Aabb, Field, SdfGrid, SparseField};
 use distill_gpu::{
-    Band, Banded, SDF_FEATURE, Script, ScriptStep, SparseSdf, StepRunner, StepWork, read_sparse,
+    Band, Banded, SDF_FEATURE, ScriptStep, SparseSdf, StepRunner, StepWork, read_sparse,
 };
+use distill_script::Script;
 use futures_lite::future::block_on;
 use glam::{UVec3, Vec3};
 

@@ -1,7 +1,7 @@
 //! How lengths and sizes are written for the user.
 
 use distill_core::{LengthUnit, ModelUnit};
-use distill_gpu::ValueUnit;
+use distill_script::ValueUnit;
 
 /// How lengths are shown: in the unit of the model's size if it has one, and otherwise in model
 /// units, without a unit.

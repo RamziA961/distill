@@ -6,7 +6,7 @@ use futures_lite::future::yield_now;
 
 use super::LABEL;
 use crate::{
-    PassTimer, ReadbackError, ScriptError,
+    PassTimer, ReadbackError, ScriptBuildError,
     compiling::checked_pipelines,
     format::GpuSdfGrid,
     readback::WordProbe,
@@ -42,7 +42,7 @@ impl Runner {
         queue: &wgpu::Queue,
         grid: &SdfGrid,
         blank: f32,
-    ) -> Result<Self, ScriptError> {
+    ) -> Result<Self, ScriptBuildError> {
         let layout = |entries: &[_]| group_layout(device, LABEL, entries);
         let grid_layout = layout(&[uniform(0)]);
         let points_layout = layout(&[uniform(0), read(1), read(2), read_write(3)]);
@@ -53,9 +53,8 @@ impl Runner {
 
         let answer_layout = pipeline_layout(device, LABEL, &[Some(&answers_layout)]);
         let answers = shaders::compile(shaders::ANSWERS)?;
-        let [answer] = checked_pipelines(device, LABEL, &answer_layout, answers, ["main"], &[])
-            .await
-            .map_err(|error| ScriptError::Pipeline(error.to_string()))?;
+        let [answer] =
+            checked_pipelines(device, LABEL, &answer_layout, answers, ["main"], &[]).await?;
 
         let grid = uniform_buffer(device, LABEL, &GpuSdfGrid::from(grid));
         Ok(Self {

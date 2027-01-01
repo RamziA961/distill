@@ -3,7 +3,7 @@
 use bevy::{prelude::*, render::render_resource::ShaderType};
 use distill_core::SdfGrid;
 
-/// An [`SdfGrid`], in the form that shaders read it: `SdfGrid` in distill_gpu's
+/// An [`SdfGrid`], in the form that shaders read it: `SdfGrid` in distill_script's
 /// `common_types.wesl`.
 #[derive(Clone, Copy, Debug, PartialEq, ShaderType)]
 pub struct GpuSdfGrid {

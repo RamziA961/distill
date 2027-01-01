@@ -5,10 +5,11 @@ use std::collections::BTreeSet;
 use super::*;
 
 /// What a crate must do without, and why. This is also so for each of our crates that it uses.
-const FORBIDDEN: [(&str, &[&str], &str); 8] = [
+const FORBIDDEN: [(&str, &[&str], &str); 9] = [
     ("distill_core", &["bevy", "wgpu"], NO_GPU),
     ("distill_format", &["bevy", "wgpu"], NO_GPU),
     ("distill_build", &["bevy", "wgpu"], NO_GPU),
+    ("distill_script", &["bevy", "wgpu"], NO_GPU),
     ("distill_protocol", &["bevy", "wgpu"], NO_BEVY),
     ("distill_settings", &["bevy", "wgpu"], NO_BEVY),
     ("distill_local", &["bevy", "wgpu"], NO_BEVY),

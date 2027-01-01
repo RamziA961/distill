@@ -4,7 +4,6 @@
 
 use distill_core::{Aabb, Bvh, SdfGrid};
 use distill_gpu::{Band, CornerExtent, ExtentCheck, LookStep, SparseSdf, StepRunner, Voxelizer};
-use futures_lite::future::block_on;
 use glam::{Quat, Vec3};
 
 use crate::{compiled, gpu, grid_around, made, record, shapes::cube};
@@ -32,10 +31,8 @@ fn extent(scripts: &[&str]) -> (CornerExtent, SdfGrid) {
     let mut field = voxelizer.voxelize_corners(&device, &mut encoder, &bvh, &grid, Band::SURFACE);
     for source in scripts {
         let script = compiled(source);
-        let step = script
-            .values(&[])
-            .and_then(|values| block_on(LookStep::new(&device, &runner, &script, values)))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let values = script.values(&[]).unwrap_or_else(|e| panic!("{e}"));
+        let step = made(LookStep::new(&device, &runner, &script, values));
         let output = SparseSdf::new(&device, &grid, 0).unwrap();
         record(
             &device,

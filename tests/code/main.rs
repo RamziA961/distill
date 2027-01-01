@@ -15,9 +15,14 @@ fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Every file in `folders` and the folders in them, except for tests in folders of their own. Each
-/// comes with its path from the repo's folder, and its code.
+/// The Rust files in `folders`: see [`files_in`].
 fn code_in(folders: &[&str]) -> Vec<(PathBuf, String)> {
+    files_in(folders, "rs")
+}
+
+/// Every file with the extension `kind` in `folders` and the folders in them, except for tests in
+/// folders of their own. Each comes with its path from the repo's folder, and its code.
+fn files_in(folders: &[&str], kind: &str) -> Vec<(PathBuf, String)> {
     let mut found = Vec::new();
     let mut folders: Vec<PathBuf> = folders.iter().map(|folder| root().join(folder)).collect();
     while let Some(folder) = folders.pop() {
@@ -27,7 +32,7 @@ fn code_in(folders: &[&str]) -> Vec<(PathBuf, String)> {
                 if !path.ends_with("tests") {
                     folders.push(path);
                 }
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
+            } else if path.extension().is_some_and(|extension| extension == kind) {
                 let code = fs::read_to_string(&path).unwrap();
                 found.push((path.strip_prefix(root()).unwrap().to_path_buf(), code));
             }

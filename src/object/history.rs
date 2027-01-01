@@ -450,7 +450,7 @@ mod tests {
         let with = |value: f64| {
             let mut steps = first.clone();
             let script = &mut steps[0].script_mut().unwrap().text;
-            *script = distill_gpu::set_value(script, &default(), None, "amount", value).unwrap();
+            *script = distill_script::set_value(script, &default(), None, "amount", value).unwrap();
             steps
         };
         note(&mut history, id, with(0.1), Actor::You, 1.0);
@@ -479,7 +479,7 @@ mod tests {
         let with = |value: f64| {
             let mut steps = first.clone();
             let script = &mut steps[0].script_mut().unwrap().text;
-            *script = distill_gpu::set_value(script, &default(), None, "amount", value).unwrap();
+            *script = distill_script::set_value(script, &default(), None, "amount", value).unwrap();
             steps
         };
         note(&mut history, id, with(0.1), Actor::You, 1.0);

@@ -9,13 +9,11 @@ description = "GPU passes for distill, written against wgpu"
 [dependencies]
 bytemuck = { workspace = true }
 distill_core = { path = "../distill_core" }
+distill_script = { path = "../distill_script" }
 futures-lite = "2"
 glam = { workspace = true }
 half = "2"
-naga = { workspace = true }
 thiserror = { workspace = true }
-wesl = { workspace = true }
-wgsl-parse = { workspace = true }
 wgpu = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -42,6 +40,7 @@ wgpu = { workspace = true, features = ["metal"] }
 distill_build = { path = "../distill_build" }
 
 [dev-dependencies]
+naga = { workspace = true }
 test-tag = { workspace = true }
 
 [features]

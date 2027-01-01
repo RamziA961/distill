@@ -100,7 +100,7 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use distill_core::object::{KindFile, ObjectFile};
-    use distill_gpu::{Modules, Script};
+    use distill_script::{Modules, Script};
 
     use super::*;
 

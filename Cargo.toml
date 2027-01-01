@@ -13,6 +13,7 @@ members = [
     "crates/distill_local",
     "crates/distill_mcp",
     "crates/distill_protocol",
+    "crates/distill_script",
     "crates/distill_settings",
 ]
 
@@ -51,6 +52,7 @@ distill_bevy = { path = "crates/distill_bevy" }
 distill_core = { path = "crates/distill_core" }
 distill_gpu = { version = "0.1.0", path = "crates/distill_gpu" }
 distill_protocol = { path = "crates/distill_protocol", features = ["clap"] }
+distill_script = { path = "crates/distill_script" }
 distill_settings = { path = "crates/distill_settings" }
 # Keep on a version made for bevy_egui's egui.
 egui-phosphor = "0.14"

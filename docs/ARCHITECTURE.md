@@ -65,7 +65,8 @@ which part may use which other.
   The UI uses the object, the commands and the exports, and they work without a window, as
   the command line needs. If one of them has something to tell the user, it returns it or
   sends a message, and the UI shows it.
-- **`distill_core` does not use the GPU**, so CI can test it on the CPU.
+- **`distill_core` and `distill_script` use neither the GPU nor Bevy**, so CI can test them
+  on the CPU.
 
 ## People and agents
 
@@ -89,12 +90,16 @@ pipeline of steps. The GPU turns the mesh into an SDF and runs the steps over it
 
 ## Crates
 
-The code is a Cargo workspace of ten crates, on Bevy 0.20:
+The code is a Cargo workspace of eleven crates, on Bevy 0.20:
 
 ```mermaid
 flowchart TD
     app["distill<br/>the app"] --> bevy["distill_bevy<br/>Bevy plugins"]
-    bevy --> gpu["distill_gpu<br/>GPU passes, WESL library"]
+    bevy --> gpu["distill_gpu<br/>GPU passes"]
+    bevy --> script["distill_script<br/>script language and library; no GPU"]
+    app --> script
+    gpu --> script
+    script --> core
     bevy --> core["distill_core<br/>meshes, fields, objects; no GPU"]
     gpu --> core
     app --> core
@@ -111,6 +116,7 @@ flowchart TD
     settings --> format
     mcp -.->|"local socket"| app
     gpu -.->|"while building"| build["distill_build<br/>shared by build scripts"]
+    script -.->|"while building"| build
     bevy -.->|"while building"| build
 ```
 
@@ -118,7 +124,8 @@ flowchart TD
 | --- | --- |
 | `distill`, in `src/` | The app: the window, camera and scene, the open object, the editor, exports, the command line and the control server. |
 | `crates/distill_bevy` | One Bevy plugin for each stage of turning a mesh into a model. `DistillPlugins` adds them all. |
-| `crates/distill_gpu` | GPU passes written against wgpu, without Bevy: the voxelizer, the script runner, sparse fields, checks on a field, and reading a field back. Also holds the shared WESL modules. |
+| `crates/distill_gpu` | GPU passes written against wgpu, without Bevy: the voxelizer, the script runner, sparse fields, checks on a field, and reading a field back. |
+| `crates/distill_script` | The language of the steps, which needs no GPU: compiling scripts and modules, their parameters, changing values and names in their text, and the library of shaders that they import from. The GPU passes and the preview use that library too. |
 | `crates/distill_format` | The versions of the files that distill saves, and how old ones are brought up to date. |
 | `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and measuring a field. |
 | `crates/distill_build` | What the crates' build scripts share, such as making a page of the Rust docs from each shader. It is not part of the app. |

@@ -1,0 +1,17 @@
+[package]
+name = "distill_script"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "distill's script language: its compiler, parameters, modules and shader library"
+
+[dependencies]
+distill_core = { path = "../distill_core" }
+naga = { workspace = true }
+thiserror = { workspace = true }
+wesl = { workspace = true }
+wgsl-parse = { workspace = true }
+
+[build-dependencies]
+distill_build = { path = "../distill_build" }

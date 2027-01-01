@@ -1,12 +1,9 @@
 //! Measures how steep a field is, which tells the preview how far it can trust the field's
 //! distances.
 
-use crate::{
-    ReadbackError, SparseSdf,
-    field_pass::FieldPass,
-    readback::WordProbe,
-    shaders::{self, ShaderError},
-};
+use distill_script::shaders::ShaderError;
+
+use crate::{ReadbackError, SparseSdf, field_pass::FieldPass, readback::WordProbe, shaders};
 
 /// Must match `@workgroup_size` in `steepness.wesl`.
 const WORKGROUP_SIZE: u32 = 4;

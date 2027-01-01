@@ -109,7 +109,8 @@ pub(super) fn band_to_hold(voxelized: Option<&VoxelizedSdf>, wanted: MeshBand) -
 mod tests {
     use std::sync::Arc;
 
-    use distill_gpu::{Band, Script};
+    use distill_gpu::Band;
+    use distill_script::Script;
 
     use super::*;
     use crate::steps::{ScriptProgram, StepProgram};

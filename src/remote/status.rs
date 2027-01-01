@@ -14,11 +14,11 @@ use distill_bevy::{
     FieldSource, GridRoom, Pipeline, PipelineStatus as RunStatus, PipelineStep, ScriptModules,
     ScriptSource, Scripts, SdfData, SdfPipeline, StepError, StepKind, VoxelResolution,
 };
-use distill_gpu::ScriptError;
 use distill_protocol::{
     Bounds, Coarsened, CompileError, Grid, ModelStatus, ModuleStatus, ObjectStatus, Parameter,
     PipelineStatus, Sides, Status, StatusParams, StepStatus,
 };
+use distill_script::ScriptError;
 use serde_json::Value;
 
 use super::{answer, parse};
@@ -213,7 +213,7 @@ fn compile_error(error: &ScriptError) -> CompileError {
 }
 
 /// The description of `parameter` for clients.
-fn parameter(parameter: &distill_gpu::Parameter) -> Parameter {
+fn parameter(parameter: &distill_script::Parameter) -> Parameter {
     Parameter {
         name: parameter.name.clone(),
         ty: parameter.ty.to_string(),
@@ -246,7 +246,9 @@ fn step_status(step: &PipelineStep, sources: &Sources, with_script: bool) -> Ste
     let script = compiled.and_then(|compiled| compiled.script());
     let known = script.map_or(&[][..], |script| script.parameters());
     let text = sources.sources.get(source).map(|source| &source.text);
-    let declared = text.map_or_else(Vec::new, |text| distill_gpu::read_parameters(text, known));
+    let declared = text.map_or_else(Vec::new, |text| {
+        distill_script::read_parameters(text, known)
+    });
     StepStatus {
         name: step.name.clone(),
         enabled: step.enabled,
@@ -272,10 +274,10 @@ mod tests {
     #[test]
     fn a_step_only_names_the_module_that_stops_it() {
         let wheel = [("wheel".to_string(), "fn rim() {".to_string())];
-        let modules = distill_gpu::Modules::compile(&wheel.into());
+        let modules = distill_script::Modules::compile(&wheel.into());
         let step =
             "import object::wheel::rim;\nfn sdf(p: vec3<f32>, d: f32) -> f32 { return rim(); }";
-        let error = distill_gpu::Script::compile_with(step, &modules).unwrap_err();
+        let error = distill_script::Script::compile_with(step, &modules).unwrap_err();
         let expected = CompileError {
             message: "it uses module `wheel`, which does not compile".into(),
             line: None,

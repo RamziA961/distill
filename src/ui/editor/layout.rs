@@ -14,8 +14,8 @@ use distill_bevy::{
     ScriptSource, Scripts, SdfData, SdfPipeline, StepError,
 };
 use distill_core::{ModelUnit, WorkBox};
-use distill_gpu::{Modules, Parameter};
 use distill_protocol::Command;
+use distill_script::{Modules, Parameter};
 
 use super::{
     Editor, ScriptPlace,
@@ -176,7 +176,7 @@ impl Model<'_, '_> {
         let compiled = compiled.and_then(|compiled| compiled.script());
         let known = compiled.map_or(&[][..], |script| script.parameters());
         self.sources.get(script).map_or_else(Vec::new, |source| {
-            distill_gpu::read_parameters(&source.text, known)
+            distill_script::read_parameters(&source.text, known)
         })
     }
 

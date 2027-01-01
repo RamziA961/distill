@@ -76,6 +76,20 @@ fn every_file_says_what_it_is_for() {
     );
 }
 
+/// The comment is also the shader's page in the Rust docs.
+#[test]
+fn every_shader_says_what_it_is_for() {
+    let silent: Vec<_> = (files_in(&["crates"], "wesl").into_iter())
+        .filter(|(_, code)| !code.starts_with("// "))
+        .map(|(file, _)| file.display().to_string())
+        .collect();
+    assert!(
+        silent.is_empty(),
+        "Start each of these shaders with a comment that says what it is for:\n{}",
+        silent.join("\n")
+    );
+}
+
 #[test]
 fn a_missing_comment_is_found() {
     let code = "

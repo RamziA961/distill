@@ -83,7 +83,7 @@ fn changed_modules<'a>(
 fn values_in_modules(changed: &[(&str, Option<&str>, Option<&str>)]) -> Option<Vec<String>> {
     let mut names = Vec::new();
     for (_, old, new) in changed {
-        let values = distill_gpu::changed_values((*old)?, (*new)?)?;
+        let values = distill_script::changed_values((*old)?, (*new)?)?;
         names.extend(values.into_iter().map(|(name, _)| name));
     }
     Some(names)
@@ -91,7 +91,7 @@ fn values_in_modules(changed: &[(&str, Option<&str>, Option<&str>)]) -> Option<V
 
 /// Describes a change of the text of the module `name` from `old` to `new`.
 fn text_changed(name: &str, old: &str, new: &str) -> Described {
-    match distill_gpu::changed_values(old, new).as_deref() {
+    match distill_script::changed_values(old, new).as_deref() {
         Some([(value, to)]) => (
             format!("Set {value} in module {name} to {to}"),
             Some(Merge::ModuleValue(name.to_string(), value.clone())),
@@ -194,7 +194,7 @@ fn kind_changed(index: usize, step: &str, old: &KindFile, new: &KindFile) -> Des
 fn changed_values(old: &KindFile, new: &KindFile) -> Option<Vec<(String, f64)>> {
     match (old, new) {
         (KindFile::Script(old), KindFile::Script(new)) => {
-            distill_gpu::changed_values(&old.text, &new.text)
+            distill_script::changed_values(&old.text, &new.text)
         }
         (KindFile::BuiltIn(old), KindFile::BuiltIn(new)) if old.operation() == new.operation() => {
             let pairs = old.values().zip(new.values());

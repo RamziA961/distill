@@ -13,7 +13,7 @@ use distill_bevy::{
     VoxelResolution,
 };
 use distill_core::object::Operation;
-use distill_gpu::ScriptError;
+use distill_gpu::ScriptBuildError;
 
 use super::{
     OFFSET, UNCHANGED, add_pipeline, add_script, assert_offset, edit_pipeline, edit_script,
@@ -274,7 +274,10 @@ fn a_step_the_gpu_refuses_is_broken() {
     let now = status(app.world(), piped);
     let refused = now.step_error(0);
     assert!(
-        matches!(refused, Some(StepError::Script(ScriptError::Pipeline(_)))),
+        matches!(
+            refused,
+            Some(StepError::NotBuilt(ScriptBuildError::Refused(_)))
+        ),
         "{refused:?}"
     );
     assert!(!now.is_older());

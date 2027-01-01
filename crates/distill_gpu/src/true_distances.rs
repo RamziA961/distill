@@ -1,12 +1,12 @@
 //! The built-in step that makes a field's values real distances again.
 
 use distill_core::SdfGrid;
+use distill_script::shaders::ShaderError;
 
 use crate::{
     Banded, SparseSdf, StepRunner,
     compiling::compile,
-    shaders::{self, ShaderError},
-    sparse,
+    shaders, sparse,
     step::{BrickWriter, Writer},
     step_scratch,
     step_work::{Dispatch, Over, StepWork},

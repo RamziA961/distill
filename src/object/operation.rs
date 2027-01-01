@@ -2,8 +2,8 @@
 //! that the pipeline uses, and has the editor's descriptions.
 
 use distill_core::object::{BuiltIn, Operation, Setting};
-use distill_gpu::{Limits, Parameter, ParameterType};
 use distill_protocol::Operation as Named;
+use distill_script::{Limits, Parameter, ParameterType};
 
 /// The operation that a client calls `operation`.
 pub fn from_client(operation: Named) -> Operation {

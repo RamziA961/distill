@@ -5,13 +5,14 @@ use std::{ops::Range, sync::Arc};
 
 use bytemuck::{Pod, Zeroable};
 use distill_core::{Bvh, SdfGrid};
+use distill_script::shaders::ShaderError;
 use wgpu::BindingResource::TextureView;
 
 use crate::{
     Band, PassTimer, ReadbackError,
     compiling::compile,
     readback::WordProbe,
-    shaders::{self, ShaderError},
+    shaders,
     sparse::{self, SparseSdf, TooManyBricks},
     wgpu_helpers::{
         buffer, buffer_group, dispatch_over, filled_buffer, group, group_layout, pipeline,

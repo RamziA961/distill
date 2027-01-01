@@ -6,7 +6,7 @@
 //! the second is when to use it. Models come in any units, so some values depend on the model.
 //! They have a `@starts_at`, which is computed when the step is added.
 
-use distill_gpu::{Places, shaders::paragraphs, start_at};
+use distill_script::{Places, shaders::paragraphs, start_at};
 
 use crate::object::Extent;
 
@@ -136,7 +136,7 @@ pub fn in_words(name: &str) -> String {
 mod tests {
     use bevy::math::Vec3;
     use distill_core::{Aabb, LengthUnit, ModelUnit};
-    use distill_gpu::Script;
+    use distill_script::Script;
 
     use super::*;
 
