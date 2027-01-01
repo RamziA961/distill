@@ -70,13 +70,13 @@ pub const EXAMPLES: [Example; 5] = [
     example!(
         "shaft_support",
         "Shaft support",
-        "A bearing support with ribs and bolt slots. Each part is a script with sizes and places you can change.",
+        "A bearing support with ribs and bolt slots. Make the plate thicker or the shaft higher in its module, and every part follows.",
         Category::Engineering
     ),
     example!(
         "planetary_gears",
         "Planetary gears",
-        "A ring, a sun and four planets, and a flange with bolt holes. Each gear script draws its teeth with the same function.",
+        "A ring, a sun and four planets, and a flange with bolt holes. A module has the shape of the teeth, which all the gears share.",
         Category::Engineering
     ),
 ];
