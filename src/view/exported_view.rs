@@ -1,5 +1,5 @@
 //! The mesh that an export would write, drawn in place of the field, with everything that is wrong
-//! with it marked. This is for finding out where the meshes that distill makes can be better.
+//! with it marked. It shows what someone gets before they export it, and where it may need a repair.
 //!
 //! The mesh is made by the same code as an export, in the background, and made again whenever the
 //! result changes in this mode.
@@ -17,7 +17,7 @@ use crate::{
     output::Background,
     view::{
         camera::{CameraControls, MainCamera, orbit::OrbitCamera, turn::Turn},
-        mode::{Mode, OFFERS_MESH_MODE, ShownIn},
+        mode::{Mode, ShownIn},
     },
 };
 use drawing::{Drawing, MarkerMaterial, Marks};
@@ -35,28 +35,25 @@ pub struct ExportedViewPlugin;
 
 impl Plugin for ExportedViewPlugin {
     fn build(&self, app: &mut App) {
-        // The toolbar reads these in every build.
-        app.init_resource::<ExportedView>()
-            .init_resource::<MeshTools>();
-        if !OFFERS_MESH_MODE {
-            return;
-        }
         let changed = resource_changed::<ExportedView>.or_eager(resource_changed::<MeshTools>);
-        app.add_plugins(drawing::plugin).add_systems(
-            Update,
-            (
-                put_tools_away.run_if(resource_changed::<Mode>),
-                notice_change,
-                make.run_if(resource_exists::<RenderDevice>.and_then(has_work)),
+        app.init_resource::<ExportedView>()
+            .init_resource::<MeshTools>()
+            .add_plugins(drawing::plugin)
+            .add_systems(
+                Update,
                 (
-                    look_at_picked.before(CameraControls),
-                    highlight_picked,
-                    show_marks,
+                    put_tools_away.run_if(resource_changed::<Mode>),
+                    notice_change,
+                    make.run_if(resource_exists::<RenderDevice>.and_then(has_work)),
+                    (
+                        look_at_picked.before(CameraControls),
+                        highlight_picked,
+                        show_marks,
+                    )
+                        .run_if(changed),
                 )
-                    .run_if(changed),
-            )
-                .chain(),
-        );
+                    .chain(),
+            );
     }
 }
 

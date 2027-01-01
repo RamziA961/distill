@@ -45,12 +45,12 @@ triangle has one shade, and the light is always at the camera. The shader of the
 draws the edges, so that they can fade out where they would cover the surface. A render
 lights the source mesh like the result instead, because it is for comparing their shapes.
 
-The mode for the exported mesh helps developers to find out what is wrong with an export. It
-is only in developer builds. The mesh is made by the same code as an exported file, in the
-background, when the mode is entered and whenever the result changes in it. Leaving the mode
-cancels this. Nothing is marked until the user asks for a kind of problem. Each problem then
-has a ring that stays large enough to see from far away, because most are smaller than a
-pixel.
+The mode for the exported mesh shows what an export would write, and what is wrong with it,
+before anyone finds out in another program. The mesh is made by the same code as an exported
+file, in the background, when the mode is entered and whenever the result changes in it.
+Leaving the mode cancels this. Nothing is marked until the user asks for a kind of problem.
+Each problem then has a ring that stays large enough to see from far away, because most are
+smaller than a pixel.
 
 ## Views and the section
 

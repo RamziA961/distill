@@ -192,9 +192,10 @@ another screen. To put it back, close that window or press its button.
 ## Looking inside and measuring
 
 The buttons on the left of the toolbar, at the top of the 3D view, choose what you see:
-**Field** is what the steps made, and **Source** is the mesh the object was made from. Press
-M to switch between the two and see what the steps changed. The rest of the toolbar has the
-tools for what you see. For the field, these are:
+**Field** is what the steps made, **Mesh** is the triangles that an export would write, and
+**Source** is the mesh the object was made from. Press M to switch between the field and the
+source, and see what the steps changed. The rest of the toolbar has the tools for what you
+see. For the field, these are:
 
 - **View mode**, one of:
   - Shaded: shows the surface.
@@ -221,13 +222,29 @@ tools for what you see. For the field, these are:
   at is well lit. Otherwise the lights stay in place and are brightest on the front of the
   model.
 
-For the source mesh, there is a **Wireframe**, which draws the edges of its triangles. They
-fade out where the triangles are too small to tell apart.
+For the mesh that an export would write, these are:
 
-Both have the **Floor**, a grid under the model's lowest point. The spacing of its lines is
-in model units, and grows in powers of ten as you zoom out. Hover over the button to see the
-current spacing. The red line is where Z is 0, and the blue line is where X is 0. The floor
-is not drawn when you look from below, so that you can see the underside of the model.
+- **Standard** and **Sharp edges**: which of the [two kinds of mesh](#exporting) you see.
+  This does not change what the Export panel is set to.
+- **Wireframe**: draws the edges of the triangles. They fade out where the triangles are too
+  small to tell apart.
+- **Problems**: lists what is wrong with the mesh. Click a kind of problem to put a ring
+  around each place that has it. The arrows then move the camera from one place to the next,
+  starting with the largest. Open, crowded and turned edges, and crossings, can keep another
+  program from seeing a clean solid. Most folds are too small to see, but a CAD program may
+  refuse them. Slivers are harmless in most programs. You cannot edit the triangles
+  themselves. What helps is to change a step, or to use the standard mesh.
+
+The mesh is made again each time the model changes. In a browser, the page can stand still
+for a few seconds while a large one is checked.
+
+For the source mesh, there is only the **Wireframe**.
+
+All three have the **Floor**, a grid under the model's lowest point. The spacing of its
+lines is in model units, and grows in powers of ten as you zoom out. Hover over the button
+to see the current spacing. The red line is where Z is 0, and the blue line is where X is 0.
+The floor is not drawn when you look from below, so that you can see the underside of the
+model.
 
 The cube in the top right corner shows which way you are looking. Click a side, edge or
 corner of the cube to look from there. Drag the cube to turn the model, or click an arrow to
@@ -304,7 +321,8 @@ was saved repeats them.
 The mesh itself is checked as well. If it has holes, or triangles that do not fit together
 or cut through each other, the note says that it is not a clean solid. The file is saved all
 the same, but a slicer or a CAD program may have to repair it. Hold the pointer over the
-note to see what was found.
+note to see what was found, or choose **Mesh** in the toolbar to
+[see where](#looking-inside-and-measuring).
 
 The panel remembers the format and the folder until you close the app. An export waits for
 the steps to finish before it writes the file, and a note then tells you what was saved and

@@ -38,7 +38,8 @@ fn words(kind: Kind) -> (&'static str, &'static str) {
         ),
         Kind::Fold => (
             "Folds",
-            "Neighbouring triangles that lie on each other, like folded paper",
+            "Neighbouring triangles that lie on each other, like folded paper, and are mostly too \
+             small to see",
         ),
         Kind::Sliver => (
             "Slivers",

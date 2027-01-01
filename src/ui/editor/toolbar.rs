@@ -25,7 +25,7 @@ use crate::{
     view::{
         exported_view::{ExportedView, MeshTools, Progress},
         lighting::CameraLight,
-        mode::{Mode, Modes, OFFERS_MESH_MODE},
+        mode::{Mode, Modes},
         scene::{FloorSpacing, ShowFloor},
         triangles::ShowEdges,
     },
@@ -202,10 +202,8 @@ fn mode_buttons(ui: &mut egui::Ui, mode: &mut Mode, modes: &Modes) {
         }
     };
     button(Mode::Field, Icon::Field, "Field: what the steps made", "");
-    if OFFERS_MESH_MODE {
-        let hint = "Mesh: the triangles that an export writes";
-        button(Mode::Mesh, Icon::ExportedMesh, hint, "No object is open.");
-    }
+    let hint = "Mesh: the triangles that an export writes";
+    button(Mode::Mesh, Icon::ExportedMesh, hint, "No object is open.");
     let keys = Action::ShowSource.keys().unwrap_or_default();
     let hint = format!("Source: the mesh that the object was made from ({keys})");
     let without = "This one was not made from a mesh.";
