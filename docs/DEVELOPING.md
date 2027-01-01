@@ -38,6 +38,8 @@ order is:
    what a script is, and how it is checked and changed.
 5. [`distill_gpu`](https://ramzia961.github.io/distill/docs/distill_gpu/index.html): how the
    GPU does the work.
+6. [`distill_solid`](https://ramzia961.github.io/distill/docs/distill_solid/index.html): how
+   the flat and round faces of a model are found. Nothing else needs it yet.
 
 Every shader has a page too: those of the
 [library](https://ramzia961.github.io/distill/docs/distill_script/shaders/index.html) and
@@ -188,6 +190,6 @@ GitHub lists each time the website was published under the environment `distill-
 
 | Cargo feature | Default | Effect |
 | --- | --- | --- |
-| `distill-dev` | Yes | Shows a wireframe of the grid's box, reloads files that change outside the app, shows [the mesh that an export writes](architecture/PREVIEW.md#modes) and what is wrong with it, and offers [meshes with sharp edges](architecture/PIPELINES.md#meshes-with-sharp-edges) in the Export panel, with `distill export --sharp-edges` and to agents |
+| `distill-dev` | Yes | Shows a wireframe of the grid's box, reloads files that change outside the app, shows [the mesh that an export writes](architecture/PREVIEW.md#modes) and what is wrong with it, and offers [meshes with sharp edges](architecture/EXACT_MESHES.md) in the Export panel, with `distill export --sharp-edges` and to agents |
 | `trace` | No | Adds Bevy's tracing spans for profiling, for example with Tracy |
 | `gpu-tests` | No | Builds the tests that need a GPU |

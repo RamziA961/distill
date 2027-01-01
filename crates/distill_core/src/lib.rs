@@ -77,13 +77,14 @@
 //!   [`MeshCheck`] finds what is wrong with one, such as holes.
 //! - **Fields**: [`SdfGrid`] says where the voxels are. [`Field`] answers questions about a field,
 //!   such as its volume or where a ray hits it. [`surface_nets()`] turns it into a mesh, or
-//!   [`exact_mesh`] if the distance is known between the voxels too. [`Shape`] describes it in
-//!   numbers.
+//!   [`exact_mesh`] if the distance is known between the voxels too: see [`Distances`]. [`Shape`]
+//!   describes it in numbers.
 //! - **Objects**: [`object`] reads and writes `.distill` files. A [`WorkBox`] takes the place of
 //!   the mesh in an object that has none.
 //! - **Threads**: [`parallel`] shares work between them, and also works in a browser.
 
 mod bvh;
+mod distances;
 mod field;
 mod geometry;
 mod grid;
@@ -101,6 +102,7 @@ mod tree;
 mod work_box;
 
 pub use bvh::{Bvh, BvhError, GpuBoundary, GpuDipole, GpuTriangle};
+pub use distances::{Distances, Probe};
 pub use field::{Field, Hit, Hits};
 pub use geometry::{Aabb, Triangle};
 pub use grid::{GridError, MAX_AXIS_VOXELS, SdfGrid};
@@ -108,6 +110,6 @@ pub use mesh::{MeshCheck, ReadMeshError, TriangleMesh};
 pub use model_unit::{LengthUnit, ModelUnit, ModelUnitError};
 pub use shape::{Level, Piece, Section, Shape};
 pub use sparse::{BAND_VOXELS, BRICK, SparseField};
-pub use surface_nets::{Distances, exact_mesh, surface_nets};
+pub use surface_nets::{exact_mesh, surface_nets};
 pub use tree::GpuBvhNode;
 pub use work_box::{WorkBox, WorkBoxError};

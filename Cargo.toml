@@ -15,6 +15,7 @@ members = [
     "crates/distill_protocol",
     "crates/distill_script",
     "crates/distill_settings",
+    "crates/distill_solid",
 ]
 
 [workspace.dependencies]
@@ -101,8 +102,11 @@ debug = "line-tables-only"
 opt-level = 3
 debug = false
 
-# This crate's loops over every voxel take seconds at opt-level 1.
+# The loops of these crates over every voxel or triangle take seconds at opt-level 1.
 [profile.dev.package.distill_core]
+opt-level = 3
+
+[profile.dev.package.distill_solid]
 opt-level = 3
 
 [profile.profiling]

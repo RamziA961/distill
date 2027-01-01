@@ -5,8 +5,8 @@ use std::convert::Infallible;
 use futures_lite::future::block_on;
 use glam::{Quat, Vec2, Vec3};
 
-use super::{Distances, exact_mesh};
-use crate::{Aabb, Bvh, Field, MeshCheck, SdfGrid, TriangleMesh, surface_nets};
+use super::exact_mesh;
+use crate::{Aabb, Bvh, Distances, Field, MeshCheck, SdfGrid, TriangleMesh, surface_nets};
 
 mod accuracy;
 

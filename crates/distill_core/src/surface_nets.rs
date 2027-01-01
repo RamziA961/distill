@@ -18,7 +18,7 @@ mod quad;
 mod sheets;
 
 use cell_map::CellMap;
-pub use exact::{Distances, exact_mesh};
+pub use exact::exact_mesh;
 use joined::joined_sides;
 use quad::Quad;
 use sheets::{CELL_EDGES, Sheet, edge_from, edges_of_sheets};
