@@ -5,7 +5,7 @@ use glam::Vec3;
 use super::{
     TriangleMesh,
     crossings::crossings,
-    sides::{Side, sides_of},
+    sides::{Side, sorted_sides},
 };
 use crate::{geometry::rounding, groups::Groups, parallel};
 
@@ -73,9 +73,7 @@ impl MeshCheck {
             ..Self::default()
         };
 
-        let mut sides = sides_of(mesh, 0..count);
-        sides.sort_unstable();
-        for on_edge in sides.chunk_by(|one, other| one.edge == other.edge) {
+        for on_edge in sorted_sides(mesh).chunk_by(|one, other| one.edge == other.edge) {
             let edge = on_edge[0].edge.into();
             match on_edge {
                 [_] => check.open_edges.push(edge),

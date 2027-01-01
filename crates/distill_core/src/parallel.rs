@@ -5,6 +5,14 @@
 /// Whether threads can be started.
 const THREADS: bool = !cfg!(target_family = "wasm");
 
+/// How many threads can work at the same time. In a browser, this is one.
+pub fn threads() -> u32 {
+    if !THREADS {
+        return 1;
+    }
+    std::thread::available_parallelism().map_or(1, |threads| threads.get() as u32)
+}
+
 /// Runs `first` and `second` at the same time, and returns both results. In a browser, it runs one
 /// after the other.
 pub fn both<A, B: Send>(first: impl FnOnce() -> A, second: impl FnOnce() -> B + Send) -> (A, B) {
@@ -24,8 +32,7 @@ pub fn each<T: Send>(count: u32, item: impl Fn(u32) -> T + Sync) -> Vec<T> {
     if !THREADS {
         return (0..count).map(item).collect();
     }
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
-    let per_thread = count.div_ceil(threads).max(1);
+    let per_thread = count.div_ceil(threads()).max(1);
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..count)
             .step_by(per_thread as usize)

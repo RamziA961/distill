@@ -20,17 +20,48 @@ pub(crate) struct Side {
 
 /// The sides of `triangles`, which are given by their positions in `mesh`. Sort them to bring those
 /// on the same edge together.
-pub(crate) fn sides_of(mesh: &TriangleMesh, triangles: impl IntoIterator<Item = u32>) -> Vec<Side> {
-    (triangles.into_iter())
-        .flat_map(|triangle| {
-            let corners = mesh.triangles[triangle as usize];
-            (0..3).map(move |start| Side {
-                edge: key(corners[start], corners[(start + 1) % 3]),
-                triangle,
-                start,
-            })
+pub(crate) fn sides_of(
+    mesh: &TriangleMesh,
+    triangles: impl IntoIterator<Item = u32>,
+) -> impl Iterator<Item = Side> {
+    triangles.into_iter().flat_map(|triangle| {
+        let corners = mesh.triangles[triangle as usize];
+        (0..3).map(move |start| Side {
+            edge: key(corners[start], corners[(start + 1) % 3]),
+            triangle,
+            start,
         })
-        .collect()
+    })
+}
+
+/// All sides of `mesh`, sorted, so that those on the same edge are together.
+///
+/// A mesh has millions of them, but only a few at each vertex. So they are first put where those of
+/// their edge's first vertex belong, and only need to be sorted among those.
+pub(crate) fn sorted_sides(mesh: &TriangleMesh) -> Vec<Side> {
+    let all = || sides_of(mesh, 0..mesh.triangles.len() as u32);
+    // Where the next side at each vertex goes. At first, this is after those of all vertices before.
+    let mut next = vec![0; mesh.positions.len()];
+    for side in all() {
+        next[side.edge.0 as usize] += 1;
+    }
+    let mut before = 0;
+    for next in &mut next {
+        before += std::mem::replace(next, before);
+    }
+    let Some(any) = all().next() else {
+        return Vec::new();
+    };
+    let mut sides = vec![any; before];
+    for side in all() {
+        let next = &mut next[side.edge.0 as usize];
+        sides[*next] = side;
+        *next += 1;
+    }
+    for at_vertex in sides.chunk_by_mut(|a, b| a.edge.0 == b.edge.0) {
+        at_vertex.sort_unstable();
+    }
+    sides
 }
 
 impl TriangleMesh {
@@ -38,8 +69,7 @@ impl TriangleMesh {
     /// first corner to its second. There is none at the rim of a hole, or where more than two
     /// triangles meet.
     pub fn neighbours(&self) -> Vec<[Option<u32>; 3]> {
-        let mut sides = sides_of(self, 0..self.triangles.len() as u32);
-        sides.sort_unstable();
+        let sides = sorted_sides(self);
         let mut beside = vec![[None; 3]; self.triangles.len()];
         for pair in sides.chunk_by(|a, b| a.edge == b.edge) {
             if let [a, b] = pair {
@@ -56,6 +86,22 @@ mod tests {
     use glam::Vec3;
 
     use super::*;
+    use crate::random::Random;
+
+    #[test]
+    fn sides_are_sorted_by_their_edge() {
+        let mut random = Random(1);
+        let mut vertex = || (random.number() * 39.0) as u32;
+        let mesh = TriangleMesh {
+            // The last ones have no triangles.
+            positions: vec![Vec3::ZERO; 45],
+            triangles: (0..300).map(|_| [vertex(), vertex(), vertex()]).collect(),
+        };
+        let mut sides: Vec<Side> = sides_of(&mesh, 0..300).collect();
+        sides.sort_unstable();
+        assert!(sorted_sides(&mesh) == sides);
+        assert!(sorted_sides(&TriangleMesh::default()).is_empty());
+    }
 
     #[test]
     fn neighbours_are_across_each_edge() {
