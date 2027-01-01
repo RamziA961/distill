@@ -10,7 +10,6 @@ use super::{
 };
 use crate::{
     lengths::Lengths,
-    output::OFFERS_SHARP_EDGES,
     ui::{
         export_panel::edges_name,
         theme::{self, Icon},
@@ -50,16 +49,14 @@ fn words(kind: Kind) -> (&'static str, &'static str) {
 
 /// Draws the tools for the mesh.
 pub(super) fn tools(ui: &mut egui::Ui, tools: &mut MeshTools, edges: &mut bool) {
-    if OFFERS_SHARP_EDGES {
-        for (sharp, hint) in [
-            (false, "Made from the voxels"),
-            (true, "Made from the scripts themselves"),
-        ] {
-            ui.selectable_value(&mut tools.sharp_edges, sharp, edges_name(sharp))
-                .on_hover_text(hint);
-        }
-        ui.separator();
+    for (sharp, hint) in [
+        (false, "Made from the voxels"),
+        (true, "Made from the scripts themselves"),
+    ] {
+        ui.selectable_value(&mut tools.sharp_edges, sharp, edges_name(sharp))
+            .on_hover_text(hint);
     }
+    ui.separator();
     wireframe_toggle(ui, edges);
     let is_on = tools.problems.is_some();
     let problems = ui.selectable_label(is_on, Icon::Problems.large());

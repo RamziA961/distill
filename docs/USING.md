@@ -255,8 +255,37 @@ Press Ctrl + E, or click Export in the top bar, to open a panel where you choose
   such as `cow_occ.zip`, or a PNG if there is only one image. Press Ctrl + Shift + E to open
   the panel with this format selected.
 
-For a mesh, the panel says which unit the file will be in, and warns you if other programs
-may show the model at another size:
+For a mesh, you also choose how its edges come out:
+
+- **Standard** makes the mesh from the voxels, and works for every model. distill stores how
+  far the surface is at each voxel, and can only estimate what lies between two of them. An
+  edge nearly always runs between voxels, so it comes out rounded, by about half a voxel. A
+  higher resolution makes this smaller. Most prints do not show it.
+- **Sharp edges** does not estimate. It runs your scripts again at the exact points where
+  the mesh needs them, so edges stay sharp, and flat and round faces lie exactly where the
+  scripts put them. Choose it for parts that have to fit together. It usually takes a few
+  seconds longer. Several steps in a row that blur can take minutes or hours, and you can
+  cancel the export in the panel.
+
+Sharp edges does not work for a model that:
+
+- **starts from an imported mesh**. distill turns the mesh into voxels when it opens it, and
+  the steps work on those. What was between the voxels is lost, and there is no script to
+  ask for it.
+- **has a built-in step**, such as True distances or Remove crumbs. These work on all the
+  voxels together, so they cannot give an answer for a single point between them. The panel
+  names the step. If the model does not need it, switch it off and export again.
+
+Details thinner than about two voxels are missing from both kinds of mesh, because the
+voxels decide where there is a surface at all.
+
+A mesh with sharp edges nearly always has some triangles that cut through each other, in
+tiny places along the edges, so expect the note about the export to say that it is not a
+clean solid. Some CAD programs refuse such a mesh. If yours does, or if your slicer
+complains, export the standard mesh instead.
+
+The panel also says which unit the file will be in, and warns you if other programs may show
+the model at another size:
 
 - **STL** is in millimetres, as slicers expect.
 - **glTF** is always in metres, so other programs show the model at the size that you set.

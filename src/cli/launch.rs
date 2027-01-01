@@ -7,8 +7,6 @@ use clap::{ArgGroup, Parser, Subcommand};
 use distill_core::WorkBox;
 use distill_protocol::{MeasureParams, MeshFormat, Ray, Region, SliceKind};
 
-use crate::output::OFFERS_SHARP_EDGES;
-
 /// Runs shader steps on the signed distance field of a mesh, and exports the result.
 ///
 /// The result is written as a mesh or as PNG slices. An object can also start empty, with steps
@@ -138,8 +136,9 @@ pub struct ExportArgs {
     #[arg(long, value_name = "FORMAT", default_value = "stl")]
     pub format: MeshFormat,
     /// Makes the mesh from the scripts themselves instead of the voxels, which gives it sharp
-    /// edges. Only objects that start without a mesh can be exported like this.
-    #[arg(long, hide = !OFFERS_SHARP_EDGES)]
+    /// edges. It does not work for imported meshes or with built-in steps, which only exist as
+    /// voxels.
+    #[arg(long)]
     pub sharp_edges: bool,
     /// Also writes a PNG for each layer of the grid, which shows this. All of them go into one
     /// zip.

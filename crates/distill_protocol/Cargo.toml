@@ -5,8 +5,6 @@ edition = "2024"
 description = "What can be asked of the running distill app and what it answers, shared by the app and its clients"
 
 [features]
-# Tells agents about what only developer builds can do. The app's feature of this name turns it on.
-distill-dev = []
 # Lets the command line parse the protocol's types, so that both use the same words.
 clap = ["dep:clap"]
 

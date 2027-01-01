@@ -31,7 +31,7 @@ fn only_meshes_can_have_sharp_edges() {
     let shows_list = |app: &TestApp| !app.lists_of("Standard").is_empty();
     let mut app = TestApp::new(Some(First::Blank { size: 2.0 }));
     app.click("Export");
-    assert_eq!(shows_list(&app), crate::output::OFFERS_SHARP_EDGES);
+    assert!(shows_list(&app));
     app.click("PNG slices");
     assert!(!shows_list(&app));
 }

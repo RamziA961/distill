@@ -102,9 +102,6 @@ fn a_saved_mesh_that_is_not_a_clean_solid_gives_a_warning() {
 #[tag(export)]
 #[test]
 fn an_export_with_sharp_edges_can_be_cancelled() {
-    if !crate::output::OFFERS_SHARP_EDGES {
-        return;
-    }
     let dir = folder("export-cancelled");
     let first = Some(First::Blank { size: 2.0 });
     let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
@@ -187,9 +184,6 @@ fn an_agents_export_goes_on_in_the_background() {
 #[tag(export)]
 #[test]
 fn closing_does_not_wait_for_a_mesh_with_sharp_edges() {
-    if !crate::output::OFFERS_SHARP_EDGES {
-        return;
-    }
     let dir = folder("export-closed");
     let first = Some(First::Blank { size: 2.0 });
     let mut app = TestApp::rendering(first, crate::gpu::render_plugin());

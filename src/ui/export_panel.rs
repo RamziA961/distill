@@ -22,8 +22,8 @@ use crate::{
     lengths::Lengths,
     object::{ModelSize, OpenObject, settled},
     output::{
-        Background, ExportKind, ExportRequest, Exported, Finished, OFFERS_SHARP_EDGES, SlicesAs,
-        not_solid, snapshot, units::MeshUnits,
+        Background, ExportKind, ExportRequest, Exported, Finished, SlicesAs, not_solid, snapshot,
+        units::MeshUnits,
     },
     ui::{
         dialog,
@@ -449,10 +449,7 @@ fn draw_panel(
                     format_cards(ui, &mut panel.format);
                     match panel.format {
                         Format::Slices => slice_kinds(ui, &mut panel.slices),
-                        Format::Mesh(_) if OFFERS_SHARP_EDGES => {
-                            mesh_edges(ui, &mut panel.sharp_edges)
-                        }
-                        Format::Mesh(_) => {}
+                        Format::Mesh(_) => mesh_edges(ui, &mut panel.sharp_edges),
                     }
                     let about = about(panel.format, panel.slices);
                     theme::quiet(ui, about);
@@ -620,7 +617,9 @@ fn mesh_edges(ui: &mut egui::Ui, sharp: &mut bool) {
         }
     });
     let about = match sharp {
-        true => "Keeps edges sharp. It takes longer, and built-in steps do not allow it.",
+        true => {
+            "Keeps edges sharp. It takes longer, and imported meshes and built-in steps do not allow it."
+        }
         false => "Works for every model. Edges come out very slightly rounded.",
     };
     theme::quiet(ui, about);

@@ -127,8 +127,8 @@ codegen-units = 1
 opt-level = 3
 
 [features]
-# Wireframes, asset hot reload and exports with sharp edges.
-distill-dev = ["bevy/file_watcher", "distill_protocol/distill-dev"]
+# Wireframes, asset hot reload and the view of the exported mesh.
+distill-dev = ["bevy/file_watcher"]
 # Tracing spans for profiling, for example with Tracy. Adds runtime overhead.
 trace = ["bevy/trace"]
 # Builds the tests that need a GPU, which run as set out in docs/DEVELOPING.md.
