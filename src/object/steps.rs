@@ -1,6 +1,6 @@
-//! Changes the steps of the open object. When steps are added, moved or removed, the user keeps
-//! looking at the same ones: the step that is open in the editor stays open, and the step that is
-//! previewed stays previewed.
+//! Changes the steps and modules of the open object. When steps are added, moved or removed, the
+//! user keeps looking at the same ones: the step that is open in the editor stays open, and the step
+//! that is previewed stays previewed.
 
 use std::collections::BTreeMap;
 
@@ -15,10 +15,10 @@ use crate::{
     object::ready_made::{self, READY_MADE},
 };
 
-mod rename_module;
+mod modules;
 mod values;
 
-pub use rename_module::rename_module;
+pub use modules::{add_module, remove_module, rename_module, set_module};
 pub use values::set_values;
 
 /// The initial script of a new step.
@@ -55,7 +55,7 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {{
     )
 }
 
-/// Everything that is needed to change the steps of the open object. Each function below that
+/// Everything that is needed to change the steps and modules of the open object. Each function that
 /// changes them takes this, and starts with [`Self::opened`].
 #[derive(SystemParam)]
 pub struct OpenSteps<'w, 's> {

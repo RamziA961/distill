@@ -28,7 +28,7 @@ use super::{
 use crate::{
     action::Action,
     command::RunCommand,
-    object::{Editing, History, OpenObject, free_module_name},
+    object::{Editing, History, OpenObject},
     ui::{notice, restore_menu::RestoreMenu, theme::padding},
     view::camera::{MainCamera, orbit::OrbitCamera, turn::Turn},
     warnings::ModelWarnings,
@@ -158,22 +158,6 @@ impl Model<'_, '_> {
     fn modules(&self) -> Option<&BTreeMap<String, String>> {
         let modules = self.modules.get(self.object.as_ref()?.modules())?;
         Some(&modules.0)
-    }
-
-    /// A name for a new module. Nothing in the object has it, not even a script that imports from a
-    /// module that was removed, because that script would then use the new one.
-    pub(super) fn new_module_name(&self) -> String {
-        let steps = self.pipeline().map_or(&[][..], |pipeline| &pipeline.steps);
-        let scripts = steps.iter().filter_map(PipelineStep::script);
-        let scripts = scripts.filter_map(|script| self.sources.get(script));
-        let modules = || self.modules().into_iter().flatten();
-        let texts: Vec<&String> = (scripts.map(|script| &script.text))
-            .chain(modules().map(|(_, text)| text))
-            .collect();
-        free_module_name(|name| {
-            modules().any(|(other, _)| other == name)
-                || texts.iter().any(|text| text.contains(name))
-        })
     }
 
     /// The object's modules as they were last compiled.

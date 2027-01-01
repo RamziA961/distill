@@ -26,10 +26,10 @@ pub use files::{
     replace_open, save, save_open, set_box_size,
 };
 pub use history::{Actor, History, Move, move_history, note_changes};
-pub use modules::{BLANK_MODULE, free_module_name, remove_module, set_module};
 pub use size::{Extent, ModelSize, along, set_size};
 pub use steps::{
-    NewStep, StepEdit, add_step, edit_steps, preview_step, rename_module, set_script, set_values,
+    NewStep, StepEdit, add_module, add_step, edit_steps, preview_step, remove_module,
+    rename_module, set_module, set_script, set_values,
 };
 
 mod drafts;
@@ -38,7 +38,6 @@ pub mod examples;
 mod file;
 mod files;
 mod history;
-mod modules;
 pub mod operation;
 pub mod ready_made;
 mod size;

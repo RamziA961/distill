@@ -16,7 +16,7 @@ use crate::{
     action::Action,
     command::RunCommand,
     object::{
-        BLANK_MODULE, ModelSize, OpenObject, operation,
+        ModelSize, OpenObject, operation,
         ready_made::{Category, READY_MADE, ReadyMade, in_words},
     },
     ui::{
@@ -323,9 +323,9 @@ fn contents(ui: &mut egui::Ui, open: &mut Open, model: &Model, on_top: bool) -> 
             ready_made: None,
         });
     }
-    module.then(|| Command::SetModule {
-        name: model.new_module_name(),
-        text: BLANK_MODULE.to_string(),
+    module.then_some(Command::AddModule {
+        name: None,
+        text: None,
     })
 }
 

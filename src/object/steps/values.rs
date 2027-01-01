@@ -9,8 +9,8 @@ use distill_core::{ModelUnit, object::BuiltIn};
 use distill_gpu::Modules;
 use distill_protocol::NewValue;
 
-use super::{OpenSteps, existing, not_loaded};
-use crate::{error::UserError, lengths, object::modules::no_such_module};
+use super::{OpenSteps, existing, modules, not_loaded};
+use crate::{error::UserError, lengths};
 
 /// Sets `values` of the steps and the modules. If one of them is refused, none are set.
 pub fn set_values(In(values): In<Vec<NewValue>>, mut open: OpenSteps) -> Result<(), UserError> {
@@ -113,8 +113,7 @@ fn changed_by(
                 }
             },
             (None, Some(module)) => {
-                let now = modules.get(module);
-                let now = now.ok_or_else(|| no_such_module(module, modules))?;
+                let now = modules::existing(module, modules)?;
                 let text = changed.modules.entry(module.clone());
                 text.or_insert_with(|| now.clone())
             }

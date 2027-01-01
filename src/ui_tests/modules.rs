@@ -26,11 +26,16 @@ fn broken_wheel() -> String {
 /// selected.
 fn with_wheel() -> TestApp {
     let mut app = edited();
-    set_module(&mut app, "wheel", WHEEL);
+    add_module(&mut app, "wheel", WHEEL);
     let script = STEP.to_string();
     run(&mut app, Command::SetScript { step: 0, script });
     app.click(&step());
     app
+}
+
+fn add_module(app: &mut TestApp, name: &str, text: &str) {
+    let (name, text) = (Some(name.to_string()), Some(text.to_string()));
+    run(app, Command::AddModule { name, text });
 }
 
 fn set_module(app: &mut TestApp, name: &str, text: &str) {
@@ -141,7 +146,7 @@ fn a_module_that_does_not_compile_is_marked() {
 fn what_uses_the_selected_module_is_highlighted() {
     let mut app = with_wheel();
     let cart = "import object::wheel::rim;\nfn cart() -> f32 { return rim(1.0); }";
-    set_module(&mut app, "cart", cart);
+    add_module(&mut app, "cart", cart);
     add_step(&mut app);
     assert!(highlighted(&app).is_empty(), "no module is selected");
     click_wheel(&mut app, Role::Button);
@@ -206,7 +211,7 @@ fn a_module_is_added_from_the_same_window_as_a_step() {
 }
 
 /// Adds a module with the button.
-fn add_module(app: &mut TestApp) {
+fn click_add_module(app: &mut TestApp) {
     app.click(ADD);
     app.click(MODULE);
 }
@@ -217,20 +222,20 @@ fn a_new_module_never_gets_a_name_that_is_still_imported() {
     let mut app = edited();
     let script = "import object::module_1::size;".to_string();
     run(&mut app, Command::SetScript { step: 0, script });
-    add_module(&mut app);
+    click_add_module(&mut app);
     assert!(module_text(&app, "module_1").is_none() && module_text(&app, "module_2").is_some());
 }
 
 #[test]
 fn undoing_in_a_module_never_brings_back_the_text_of_a_removed_one() {
     let mut app = edited();
-    add_module(&mut app);
+    click_add_module(&mut app);
     app.type_in_script("// old\n");
     // The field only keeps a text to go back to once nothing is typed for a second.
     let until = Instant::now() + Duration::from_millis(1200);
     app.run_until(|_| Instant::now() > until);
     app.click(Icon::Remove.glyph());
-    add_module(&mut app);
+    click_add_module(&mut app);
     assert!(
         module_text(&app, "module_1").is_some(),
         "the name is free again"
@@ -418,7 +423,7 @@ fn what_is_typed_in_a_module_is_kept_when_it_is_renamed() {
 #[test]
 fn a_module_that_cannot_be_renamed_changes_nothing() {
     let mut app = with_wheel();
-    set_module(&mut app, "hub", "override size: f32 = 1.0;");
+    add_module(&mut app, "hub", "override size: f32 = 1.0;");
     let mut refused = |name: &str, to: &str| {
         let before = names_and_script(&app);
         let (name, to) = (name.to_string(), to.to_string());
@@ -486,7 +491,25 @@ fn half_a_name_is_dropped_when_something_else_is_shown() {
     click_wheel(&mut app, Role::Button);
     type_name(&mut app, "gea");
     // An agent adds a module, which is then shown.
-    set_module(&mut app, "hub", "override size: f32 = 1.0;");
+    add_module(&mut app, "hub", "override size: f32 = 1.0;");
     click_wheel(&mut app, Role::Button);
     name_field(&app, "wheel");
+}
+
+#[test]
+fn adding_and_setting_a_module_are_not_mixed_up() {
+    let mut app = with_wheel();
+    let other = "override size: f32 = 1.0;".to_string();
+    let mut refused = |command| {
+        let error = crate::command::run(app.app.world_mut(), command).unwrap_err();
+        assert_eq!(names_and_script(&app).0, ["wheel"]);
+        assert_eq!(module_text(&app, "wheel").as_deref(), Some(WHEEL));
+        error.to_string()
+    };
+    let (name, text) = ("weel".to_string(), other.clone());
+    assert!(refused(Command::SetModule { name, text }).contains("there are wheel"));
+    for (name, why) in [("wheel", "already a module"), ("two words", "lowercase")] {
+        let (name, text) = (Some(name.to_string()), Some(other.clone()));
+        assert!(refused(Command::AddModule { name, text }).contains(why));
+    }
 }

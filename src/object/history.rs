@@ -600,7 +600,11 @@ mod tests {
             text: text.into(),
         };
         let mut run = |command| crate::command::run_by(&mut world, command, Actor::Agent);
-        run(set("override radius: f32 = 1.0;")).unwrap();
+        run(Command::AddModule {
+            name: Some("wheel".into()),
+            text: Some("override radius: f32 = 1.0;".into()),
+        })
+        .unwrap();
         run(set("override radius: f32 = 2.0;")).unwrap();
         run(Command::RemoveModule {
             name: "wheel".into(),
@@ -612,11 +616,7 @@ mod tests {
             })
             .is_err()
         );
-        let two_words = Command::SetModule {
-            name: "two words".into(),
-            text: String::new(),
-        };
-        assert!(run(two_words).is_err());
+        assert!(run(set("")).is_err());
 
         let texts = |world: &World| {
             let modules = world.resource::<OpenObject>().modules();

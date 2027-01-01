@@ -16,9 +16,10 @@ subject: `wheel` for the sizes of the whole, `blades` for the shape of a blade.
 
 ## Writing and using one
 
-`set_module` adds it, or replaces its text. It has `override` parameters with their comments
-and attributes, constants and functions, and may import from the library and from other
-modules, but it has no `sdf`:
+`add_module` adds it, `set_module` replaces its text, and `rename_module` changes its name
+everywhere it is imported. It has `override` parameters with their comments and attributes,
+constants and functions, and may import from the library and from other modules, but it has
+no `sdf`:
 
 ```wgsl
 // The outer radius of the wheel.
@@ -42,16 +43,19 @@ fn sdf(p: vec3<f32>, d: f32) -> f32 {
 ```
 
 - **Add the module before the steps that import from it.**
-- **Name it for its subject**, in lowercase. WGSL reserves some common words, such as
+- **Name it for its subject**, in lowercase, when you add it. Without a name it is called
+  `module_1`, which tells the user nothing. WGSL reserves some common words, such as
   `layout`, `shared` and `common`, which are refused.
+- **Change a name with `rename_module`**, not by adding another module and removing the
+  first: the steps and modules that import it then follow, as a single change to undo.
 - **A formula can work out a value from others**, also from those of another module:
   `override ring: f32 = sun + 2.0 * planet;`. Constants can be imported too.
 - **Set its values** with `set_value` and `module` instead of `step`:
   `{"module": "wheel", "name": "radius", "value": 45}`. Every step that uses it follows.
 - **`status` lists the modules** with their parameters, and their texts with
   `scripts: true`.
-- **Tell the user which sizes are in a module.** The window shows only the parameters that a
-  step has of its own, so offer to change the shared ones.
+- **Tell the user which sizes are in a module.** The window lists the modules above the
+  steps, and shows their values there and below each step that uses them.
 
 ## Moving what steps repeat into a module
 
