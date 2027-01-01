@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use super::{
     answer,
-    capture::{Countdown, Shaders},
+    capture::{Countdown, Picture, Shaders},
     invalid, parse, refused, save_png,
 };
 use crate::{
@@ -122,7 +122,6 @@ pub(super) fn layer_subjects(
 #[derive(Component)]
 pub(super) struct PendingRender {
     image: Handle<Image>,
-    path: std::path::PathBuf,
     lighting: Lighting,
     /// How many renders were asked for before this one.
     turn: u64,
@@ -141,12 +140,12 @@ enum Stage {
 /// removed.
 pub(super) fn capture_renders(
     mut commands: Commands,
-    mut pending: Query<(Entity, &mut PendingRender, &mut Camera)>,
+    mut pending: Query<(Entity, &Picture, &mut PendingRender, &mut Camera)>,
     shaders: Res<Shaders>,
 ) {
     // A render that has started stays the first in line until it has been written and removed.
-    let first = (pending.iter_mut()).min_by_key(|(_, render, _)| render.turn);
-    let Some((entity, mut render, mut camera)) = first else {
+    let first = (pending.iter_mut()).min_by_key(|(_, _, render, _)| render.turn);
+    let Some((entity, picture, mut render, mut camera)) = first else {
         return;
     };
     match &mut render.stage {
@@ -164,7 +163,7 @@ pub(super) fn capture_renders(
             if !countdown.is_over(&shaders) {
                 return;
             }
-            let path = render.path.clone();
+            let path = picture.0.clone();
             commands
                 .spawn(Capture::image(render.image.clone()))
                 .observe(
@@ -373,9 +372,9 @@ pub(super) fn render(
             Subject::Result => RenderLayers::layer(layer(RESULT)),
             Subject::Both => RenderLayers::from_layers(&[layer(SOURCE), layer(RESULT)]),
         },
+        Picture(path.clone()),
         PendingRender {
             image,
-            path: path.clone(),
             lighting,
             turn,
             stage: Stage::Waiting,
@@ -393,7 +392,6 @@ mod tests {
     fn ask(world: &mut World, turn: u64) -> Entity {
         let pending = PendingRender {
             image: Handle::default(),
-            path: "render.png".into(),
             lighting: Lighting::Camera,
             turn,
             stage: Stage::Waiting,
@@ -402,7 +400,9 @@ mod tests {
             is_active: false,
             ..default()
         };
-        world.spawn((pending, camera)).id()
+        world
+            .spawn((Picture("render.png".into()), pending, camera))
+            .id()
     }
 
     /// If several renders are asked for at once, they draw one after another, each with only its

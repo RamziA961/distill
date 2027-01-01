@@ -155,7 +155,8 @@ impl Session {
         Ok(json!({ "windows": windows }))
     }
 
-    fn window(&self, window: WindowId) -> App {
+    /// A certain window, whichever one the agent uses now.
+    pub fn window(&self, window: WindowId) -> App {
         App {
             windows: self.windows.clone(),
             window,

@@ -11,9 +11,7 @@ use distill_local::{
 };
 use distill_protocol::{Answer, Refusal, Request};
 
-/// The start of the names of the methods that clients can call. Bevy's own methods can change
-/// anything in the app and do not start with this.
-const METHODS: &str = "distill/";
+use super::METHODS;
 
 /// Listens for clients on the window's socket, for as long as the app runs.
 pub struct SocketPlugin {

@@ -7,7 +7,8 @@
 //!
 //! - `command` carries out a [`Command`]. `action` triggers a keymap action, as its key or button
 //!   would.
-//! - `export` says whether an export has finished that a command started, and what it wrote.
+//! - `start` has another method called when its turn comes, and `work` says how far that has got. See
+//!   [`work`].
 //! - `status`, `measure` and `library` answer questions about the open object, its field, and the
 //!   modules that scripts can import.
 //! - `render` and `screenshot` write a PNG, either of the model alone or of the whole window. The
@@ -43,7 +44,6 @@ use crate::{
 };
 
 mod capture;
-mod export;
 mod library;
 pub use library::library;
 mod measure;
@@ -51,11 +51,31 @@ mod render;
 mod socket;
 mod status;
 mod view;
+mod work;
 
-use capture::{CapturePlugin, Countdown, Shaders};
+use capture::{CapturePlugin, Countdown, Picture, Shaders};
+
+/// The start of the names of the methods that clients can call. Bevy's own methods can change
+/// anything in the app and do not start with this.
+const METHODS: &str = "distill/";
 
 /// Starts the control server, with its methods and its socket.
-pub struct DistillRemotePlugin;
+pub struct DistillRemotePlugin {
+    /// Where clients can find the window. Without this, none can connect.
+    pub windows: Option<Windows>,
+    /// The settings, which say whether clients can use the app.
+    pub settings: Option<SettingsFile>,
+}
+
+impl DistillRemotePlugin {
+    /// The control server for the programs of the user who runs the app.
+    pub fn for_user() -> Self {
+        Self {
+            windows: Windows::users(),
+            settings: SettingsFile::users(),
+        }
+    }
+}
 
 impl Plugin for DistillRemotePlugin {
     fn build(&self, app: &mut App) {
@@ -63,7 +83,8 @@ impl Plugin for DistillRemotePlugin {
             RemotePlugin::default()
                 .with_method_main(method::SCREENSHOT, screenshot)
                 .with_method_main(method::COMMAND, command)
-                .with_method_main(method::EXPORT, export::export)
+                .with_method_main(method::START, work::start)
+                .with_method_main(method::WORK, work::progress)
                 .with_method_main(method::ACTION, action)
                 .with_method_main(method::CAMERA, camera)
                 .with_method_main(method::RENDER, render::render)
@@ -75,10 +96,11 @@ impl Plugin for DistillRemotePlugin {
                 )
                 .with_method_main(method::STATUS, status::status),
             socket::SocketPlugin {
-                windows: Windows::users(),
-                settings: SettingsFile::users(),
+                windows: self.windows.clone(),
+                settings: self.settings.clone(),
             },
             CapturePlugin,
+            work::WorkPlugin,
         ))
         .add_systems(
             Update,
@@ -149,40 +171,39 @@ fn screenshot(In(params): In<Option<Value>>, mut commands: Commands) -> BrpResul
             .map_err(BrpError::internal)?
             .join("window.png"),
     };
-    commands.spawn(PendingScreenshot {
-        path: path.clone(),
-        countdown: Countdown::default(),
-    });
+    commands.spawn((
+        Picture(path.clone()),
+        PendingScreenshot(Countdown::default()),
+    ));
     answer(Screenshot { path })
 }
 
 /// A picture of the window that was asked for.
 #[derive(Component)]
-struct PendingScreenshot {
-    path: PathBuf,
-    countdown: Countdown,
-}
+struct PendingScreenshot(Countdown);
 
 /// Takes the pictures of the window that can be taken now, one in each frame. Bevy only captures a
 /// window once per frame, and drops the others.
 fn capture_window(
     mut commands: Commands,
-    mut pending: Query<(Entity, &mut PendingScreenshot)>,
+    mut pending: Query<(Entity, &Picture, &mut PendingScreenshot)>,
     shaders: Res<Shaders>,
 ) {
-    for (entity, mut screenshot) in &mut pending {
-        if !screenshot.countdown.is_over(&shaders) {
+    for (entity, picture, mut screenshot) in &mut pending {
+        if !screenshot.0.is_over(&shaders) {
             continue;
         }
-        let path = screenshot.path.clone();
+        let picture = picture.clone();
+        let path = picture.0.clone();
         commands.entity(entity).despawn();
-        commands.spawn(Capture::primary_window()).observe(
-            move |captured: On<ScreenshotCaptured>| {
+        // Bevy removes the capture once it was observed.
+        commands
+            .spawn((Capture::primary_window(), picture))
+            .observe(move |captured: On<ScreenshotCaptured>| {
                 if let Err(error) = save_png(&captured.image, &path) {
                     error!("Cannot write the screenshot {}: {error}", path.display());
                 }
-            },
-        );
+            });
         return;
     }
 }
@@ -271,10 +292,10 @@ mod tests {
         app.insert_resource(Shaders::new(receiver))
             .add_systems(Update, capture_window);
         for name in ["a.png", "b.png"] {
-            app.world_mut().spawn(PendingScreenshot {
-                path: name.into(),
-                countdown: Countdown::default(),
-            });
+            app.world_mut().spawn((
+                Picture(name.into()),
+                PendingScreenshot(Countdown::default()),
+            ));
         }
         let mut taken = 0;
         for _ in 0..10 {

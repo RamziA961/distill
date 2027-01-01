@@ -2,7 +2,10 @@
 //! shader that is being compiled is left out of a frame. For example, each view of the model has a
 //! shader of its own, which is only compiled once the view is first shown.
 
-use std::sync::{Mutex, mpsc};
+use std::{
+    path::PathBuf,
+    sync::{Mutex, mpsc},
+};
 
 use bevy::{
     prelude::*,
@@ -14,6 +17,11 @@ use bevy::{
 /// another frame later. A new image also only reaches the GPU a frame after it was created, and a
 /// capture that is asked for before that is dropped.
 const COMPLETE_FRAMES: u8 = 3;
+
+/// A picture that was asked for, which goes to this path. Whatever works on it has this until the
+/// picture is written, or could not be.
+#[derive(Component, Clone)]
+pub(super) struct Picture(pub(super) PathBuf);
 
 /// Adds [`Shaders`].
 pub(super) struct CapturePlugin;

@@ -1,5 +1,6 @@
 //! Tests that need the steps to run, and therefore a GPU.
 
+mod agents;
 mod exported;
 mod picture;
 mod resolution;

@@ -33,7 +33,8 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
 | --- | --- |
 | `distill/status` | Returns the object, its sizes, its steps and their errors, and whether its pipeline has settled. |
 | `distill/command` | Changes the object: edits its steps, or starts, opens, imports, saves or exports an object. |
-| `distill/export` | Says whether an export that a command started is done, and what it wrote. |
+| `distill/start` | Calls one of the other methods when its turn comes, after everything that was started before. It answers at once with a number, such as `{"work": 0}`. |
+| `distill/work` | Takes that number, and says what the work waits for, or what it answered. |
 | `distill/measure` | Measures the model: its overall shape, its volume, the box around it, where rays cross its surface, and the distance at given points. |
 | `distill/render` | Writes a PNG of the result, the source mesh or both, using a separate camera. It can also show only the part in a given region. |
 | `distill/screenshot` | Writes a PNG of the whole window. |
@@ -52,12 +53,19 @@ scripts/call distill/measure '{"volume": true, "rays": [{"origin": [0, 0, 5], "d
 - A command answers as soon as it is carried out, before the steps have run again. Before
   you look at the model or measure it, wait until the status reports `pipeline.settled`.
 - An export goes on in the background, so that the window does not freeze. `distill call`
-  waits for it and prints the files. A client that talks to the window itself gets a number
-  at once, such as `{"export": 0}`, and passes it to `distill/export` until that answers
-  with the files or the error. For a mesh, the answer also says how sound it is, with the
-  [same fields](CLI.md#distill-mesh-check-file) as `distill mesh check`. Until then, it
-  answers `null`. While the steps or another export are still running, an export is refused
-  with the error code 3. Send it again until it starts, as `distill call` does.
+  waits for it and prints the files. A client that talks to the window itself should start
+  the command with `distill/start`, and then ask `distill/work` until that answers with the
+  files or the error. For a mesh, the answer also says how sound it is, with the
+  [same fields](CLI.md#distill-mesh-check-file) as `distill mesh check`.
+- What is started with `distill/start` is done in order. An export or a picture therefore
+  has every change that was started before it, and none that was started after it. An export
+  that cannot begin yet, because the steps or another export are still running, waits for up
+  to two minutes before it fails. Meanwhile, later changes wait too, but not what only looks
+  at the model. Called directly, such an export is refused with the error code 3.
+- With `"steps": "before"`, `distill/start` waits for the steps to run before it calls the
+  method, which is right for looking at the model. With `"steps": "after"`, the work is only
+  done once they have run after it, which is right for changing the model. Both go on
+  without the steps after 30 seconds.
 - `save` and the exports do not replace a file that is already there, unless you pass
   `overwrite`. The exceptions are the open object's own file and your own earlier exports
   from the same window, as long as nothing else has changed them.
@@ -101,6 +109,12 @@ until all earlier changes have finished. Renders and screenshots are returned as
 
 While a tool waits, it says what for about once a second, in progress messages. Whether the
 user or the agent sees them is up to the client.
+
+If the client supports MCP's Tasks, a tool that has the window work for longer than five
+seconds becomes a task. The client then checks on it, and the agent can go on with something
+else. The window does what it was asked to in the order in which the calls reach it, whether
+or not anyone checks. An agent that sends several calls at once cannot count on their order.
+Cancelling a task only ends the waiting, and the window still does the work.
 
 The server also offers these resources:
 
