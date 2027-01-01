@@ -40,7 +40,7 @@ const FIRST: Guide = guide!(
 );
 
 /// The guides to read when a task needs them, in the order in which they are listed.
-const OTHERS: [Guide; 11] = [
+const OTHERS: [Guide; 12] = [
     guide!(
         "modelling/from-nothing",
         "Starting from nothing",
@@ -77,6 +77,12 @@ const OTHERS: [Guide; 11] = [
         "Modelling for a 3D printer",
         "Only when the user has said that it is to be printed: how it stands, parts that fit \
          together, holes that empty a hollow, and which lattice suits which kind of printer.",
+    ),
+    guide!(
+        "modelling/machining",
+        "Modelling for machining",
+        "Only when the user has said that it is to be milled, drilled or turned: what a cutter can \
+         reach, round inside corners, holes, and what a machine shop needs besides the mesh.",
     ),
     guide!(
         "modelling/troubleshooting",
