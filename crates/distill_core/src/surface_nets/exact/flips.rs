@@ -9,9 +9,9 @@ use std::collections::HashSet;
 
 use glam::Vec3;
 
-use super::{Distances, Probe, SLOPE_REACH};
 use crate::{
     Triangle, TriangleMesh,
+    distances::{Distances, Probe, SLOPE_REACH},
     mesh::sides::{Side, key, sides_of},
 };
 
@@ -136,7 +136,7 @@ async fn gains<S: Distances>(
     mut joints: Vec<Joint>,
     probe: &mut Probe<'_, S>,
 ) -> Result<Vec<(f32, Joint)>, S::Error> {
-    let least = LEAST_GAIN * probe.voxel;
+    let least = LEAST_GAIN * probe.voxel();
     let now = |joint: &Joint| middle(mesh, joint.a, joint.b);
     let then = |joint: &Joint| middle(mesh, joint.x, joint.y);
 
@@ -190,7 +190,7 @@ async fn facing_out<S: Distances>(
     gains: Vec<(f32, Joint)>,
     probe: &mut Probe<'_, S>,
 ) -> Result<Vec<(f32, Joint)>, S::Error> {
-    let reach = SLOPE_REACH * probe.voxel;
+    let reach = SLOPE_REACH * probe.voxel();
     let sides: Vec<Vec3> = (gains.iter())
         .flat_map(|(_, joint)| joint.flipped())
         .map(|corners| triangle(mesh, corners))
@@ -244,10 +244,8 @@ mod tests {
     }
 
     fn follow_roof(mesh: &mut TriangleMesh) {
-        let mut probe = Probe {
-            surface: &mut Roof,
-            voxel: 1.0,
-        };
+        let mut roof = Roof;
+        let mut probe = Probe::new(&mut roof, 1.0);
         block_on(follow_edges(mesh, &mut probe)).unwrap();
     }
 

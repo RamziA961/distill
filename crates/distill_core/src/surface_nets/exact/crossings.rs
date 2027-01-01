@@ -2,9 +2,9 @@
 
 use glam::{UVec3, Vec3};
 
-use super::{Distances, Probe};
 use crate::{
-    SdfGrid,
+    Distances, SdfGrid,
+    distances::Probe,
     surface_nets::{
         cell_map::CellMap,
         sheets::{CELL_EDGES, Sheet},
@@ -193,7 +193,7 @@ async fn narrow_down<S: Distances>(
     mut stretches: Vec<Stretch>,
     probe: &mut Probe<'_, S>,
 ) -> Result<Vec<Vec3>, S::Error> {
-    let close = CLOSE * probe.voxel;
+    let close = CLOSE * probe.voxel();
     let mut crossings: Vec<Vec3> = stretches.iter().map(Stretch::guess).collect();
     // The positions of those that are not known closely enough yet.
     let mut open: Vec<usize> = (0..stretches.len()).collect();
