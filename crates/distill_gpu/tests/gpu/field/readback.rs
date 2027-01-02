@@ -2,6 +2,7 @@
 
 use distill_core::{Field, SdfGrid, SparseField};
 use distill_gpu::{SparseSdf, read_sparse, start_read_sparse};
+use futures_lite::future::block_on;
 use glam::{UVec3, Vec3};
 
 use crate::{gpu, voxels};
@@ -34,7 +35,7 @@ fn a_copy_started_without_waiting_arrives_whole() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     // Finish on another thread, as the app does.
-    let read = std::thread::spawn(move || pending.finish().unwrap())
+    let read = std::thread::spawn(move || block_on(pending.finish()).unwrap())
         .join()
         .unwrap();
     for read in [read, read_sparse(&device, &queue, &field).unwrap()] {

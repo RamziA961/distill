@@ -84,16 +84,25 @@ impl Tree {
     /// triangles' centroids, along the longest axis of the centroids' bounds, until it has at most
     /// `leaf_size` triangles. A `leaf_size` of 0 is treated as 1.
     pub fn around(triangles: &[Triangle], leaf_size: usize) -> Self {
-        let share = triangles.len().div_ceil(parallel::threads() as usize);
-        let builder = Builder {
-            triangles,
-            leaf_size: leaf_size.max(1),
-            share: share.max(LEAST_SHARE),
-        };
-        let centroids = triangles.iter().map(Triangle::centroid);
-        let mut order: Vec<(Vec3, u32)> = centroids.zip(0..).collect();
-        let mut nodes = Vec::with_capacity(builder.nodes_around(order.len()));
+        let builder = Builder::new(triangles, leaf_size);
+        let (mut order, mut nodes) = builder.start();
         builder.add(&mut order, 0, 0, &mut nodes);
+        Self::new(nodes, order)
+    }
+
+    /// The same as [`Self::around`], which pauses if there is only one thread, so that a browser's
+    /// page can draw.
+    pub async fn around_with_pauses(triangles: &[Triangle], leaf_size: usize) -> Self {
+        if parallel::threads() > 1 {
+            return Self::around(triangles, leaf_size);
+        }
+        let builder = Builder::new(triangles, leaf_size);
+        let (mut order, mut nodes) = builder.start();
+        builder.add_with_pauses(&mut order, 0, &mut nodes).await;
+        Self::new(nodes, order)
+    }
+
+    fn new(nodes: Vec<GpuBvhNode>, order: Vec<Placed>) -> Self {
         Self {
             nodes,
             order: order.into_iter().map(|(_, triangle)| triangle).collect(),
@@ -106,8 +115,11 @@ impl Tree {
     }
 }
 
-/// The fewest triangles that are worth starting a thread for.
+/// The fewest triangles that are worth starting a thread for, or pausing after.
 const LEAST_SHARE: usize = 1 << 13;
+
+/// The centroid of a triangle, and its position in the list.
+type Placed = (Vec3, u32);
 
 struct Builder<'a> {
     triangles: &'a [Triangle],
@@ -117,45 +129,54 @@ struct Builder<'a> {
     share: usize,
 }
 
-impl Builder<'_> {
+impl<'a> Builder<'a> {
+    fn new(triangles: &'a [Triangle], leaf_size: usize) -> Self {
+        let share = triangles.len().div_ceil(parallel::threads() as usize);
+        Self {
+            triangles,
+            leaf_size: leaf_size.max(1),
+            share: share.max(LEAST_SHARE),
+        }
+    }
+
+    /// The triangles, in no order yet, and room for the nodes.
+    fn start(&self) -> (Vec<Placed>, Vec<GpuBvhNode>) {
+        let centroids = self.triangles.iter().map(Triangle::centroid);
+        let nodes = Vec::with_capacity(self.nodes_around(self.triangles.len()));
+        (centroids.zip(0..).collect(), nodes)
+    }
+
     /// Adds the node for `order` and all those in it to `nodes`, and returns its index and its box.
-    /// `order` holds the centroid and the index of each of the node's triangles, which start at
-    /// position `first` in the final order. `before` is how many nodes of the tree come before those
-    /// in `nodes`.
+    /// `order` has the node's triangles, which start at position `first` in the final order.
+    /// `before` is how many nodes of the tree come before those in `nodes`.
     fn add(
         &self,
-        order: &mut [(Vec3, u32)],
+        order: &mut [Placed],
         first: usize,
         before: usize,
         nodes: &mut Vec<GpuBvhNode>,
     ) -> (u32, Aabb) {
         let own = nodes.len();
-        let index = (before + own) as u32;
         if order.len() <= self.leaf_size {
             let bounds = (order.iter())
                 .map(|(_, triangle)| self.triangles[*triangle as usize].bounds())
                 .fold(Aabb::EMPTY, Aabb::union);
             let count = order.len() as u32;
             nodes.push(GpuBvhNode::new(bounds, first as u32, LEAF, count));
-            return (index, bounds);
+            return ((before + own) as u32, bounds);
         }
-        // Reserve this node's place first, so that its children come after it.
-        nodes.push(GpuBvhNode::new(Aabb::EMPTY, 0, 0, 0));
-
-        let centroids = (order.iter()).fold(Aabb::EMPTY, |b, (centroid, _)| b.grow(*centroid));
-        let axis = longest_axis(centroids.extent());
         let is_shared = order.len() > self.share;
-        let mid = order.len() / 2;
-        order.select_nth_unstable_by(mid, |(a, _), (b, _)| a[axis].total_cmp(&b[axis]));
-        let (left, right) = order.split_at_mut(mid);
-
-        let ((left, left_bounds), (right, right_bounds)) = if is_shared {
-            let before_right = before + nodes.len() + self.nodes_around(mid);
+        // This node's place comes before those of its children.
+        nodes.push(GpuBvhNode::new(Aabb::EMPTY, 0, 0, 0));
+        let (left, right) = split(order);
+        let mid = first + left.len();
+        let (left, right) = if is_shared {
+            let before_right = before + nodes.len() + self.nodes_around(left.len());
             let (left, (right, mut on_right)) = parallel::both(
                 || self.add(left, first, before, nodes),
                 || {
                     let mut nodes = Vec::new();
-                    let right = self.add(right, first + mid, before_right, &mut nodes);
+                    let right = self.add(right, mid, before_right, &mut nodes);
                     (right, nodes)
                 },
             );
@@ -164,13 +185,34 @@ impl Builder<'_> {
         } else {
             (
                 self.add(left, first, before, nodes),
-                self.add(right, first + mid, before, nodes),
+                self.add(right, mid, before, nodes),
             )
         };
-        // The boxes of the children already have everything that is in this one.
-        let bounds = left_bounds.union(right_bounds);
-        nodes[own] = GpuBvhNode::new(bounds, left, right, 0);
-        (index, bounds)
+        let bounds;
+        (nodes[own], bounds) = joined(left, right);
+        ((before + own) as u32, bounds)
+    }
+
+    /// The same as [`Self::add`], with all nodes of the tree so far in `nodes`, and with pauses.
+    async fn add_with_pauses(
+        &self,
+        order: &mut [Placed],
+        first: usize,
+        nodes: &mut Vec<GpuBvhNode>,
+    ) -> (u32, Aabb) {
+        parallel::pause().await;
+        if order.len() <= LEAST_SHARE {
+            return self.add(order, first, 0, nodes);
+        }
+        let own = nodes.len();
+        nodes.push(GpuBvhNode::new(Aabb::EMPTY, 0, 0, 0));
+        let (left, right) = split(order);
+        let mid = first + left.len();
+        let left = Box::pin(self.add_with_pauses(left, first, nodes)).await;
+        let right = Box::pin(self.add_with_pauses(right, mid, nodes)).await;
+        let bounds;
+        (nodes[own], bounds) = joined(left, right);
+        (own as u32, bounds)
     }
 
     /// How many nodes there are around this many triangles.
@@ -181,6 +223,22 @@ impl Builder<'_> {
         let half = triangles / 2;
         1 + self.nodes_around(half) + self.nodes_around(triangles - half)
     }
+}
+
+/// Splits `order` into halves that lie beside each other.
+fn split(order: &mut [Placed]) -> (&mut [Placed], &mut [Placed]) {
+    let centroids = (order.iter()).fold(Aabb::EMPTY, |b, (centroid, _)| b.grow(*centroid));
+    let axis = longest_axis(centroids.extent());
+    let mid = order.len() / 2;
+    order.select_nth_unstable_by(mid, |(a, _), (b, _)| a[axis].total_cmp(&b[axis]));
+    order.split_at_mut(mid)
+}
+
+/// The node with these two in it, each given by its index and its box, and its own box. The two boxes
+/// already have all of the triangles in them.
+fn joined(left: (u32, Aabb), right: (u32, Aabb)) -> (GpuBvhNode, Aabb) {
+    let bounds = left.1.union(right.1);
+    (GpuBvhNode::new(bounds, left.0, right.0, 0), bounds)
 }
 
 fn longest_axis(extent: Vec3) -> usize {
@@ -195,6 +253,8 @@ fn longest_axis(extent: Vec3) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use futures_lite::future::block_on;
+
     use super::*;
     use crate::random::scattered;
 
@@ -227,6 +287,18 @@ mod tests {
             order.sort_unstable();
             assert!(order.into_iter().eq(0..count as u32));
         }
+    }
+
+    /// A computer with several threads never builds the tree with pauses by itself.
+    #[test]
+    fn pauses_do_not_change_the_tree() {
+        let triangles = scattered(50_000);
+        let usual = Tree::around(&triangles, 4);
+        let builder = Builder::new(&triangles, 4);
+        let (mut order, mut nodes) = builder.start();
+        block_on(builder.add_with_pauses(&mut order, 0, &mut nodes));
+        let tree = Tree::new(nodes, order);
+        assert_eq!((tree.nodes, tree.order), (usual.nodes, usual.order));
     }
 
     #[test]

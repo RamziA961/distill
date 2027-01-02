@@ -1,6 +1,19 @@
 //! Shares work between threads.
 //!
-//! In a browser there are no threads to use, so there the work is done one part after another.
+//! In a browser there are no threads to use, so there the work is done one part after another. Work
+//! that takes long would then keep the page from drawing. So there are also functions that pause now
+//! and then in a browser. Work that uses them is the same code everywhere.
+
+#[cfg(target_family = "wasm")]
+mod page;
+#[cfg(not(target_family = "wasm"))]
+mod threads;
+
+// Both modules have the same functions.
+#[cfg(target_family = "wasm")]
+pub use page::*;
+#[cfg(not(target_family = "wasm"))]
+pub use threads::*;
 
 /// Whether threads can be started.
 const THREADS: bool = !cfg!(target_family = "wasm");

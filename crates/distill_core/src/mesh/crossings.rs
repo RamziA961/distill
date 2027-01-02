@@ -15,22 +15,29 @@ use crate::{
 /// How many triangles the smallest boxes have.
 const LEAF_SIZE: usize = 4;
 
+/// How many of the smallest boxes are searched from before the search can pause.
+const LEAVES_AT_ONCE: usize = 256;
+
 /// The pairs of triangles in `mesh` that cut through each other, in order, each with the lower
 /// position in [`TriangleMesh::triangles`] first.
 ///
 /// Triangles that only touch do not count, which includes those that go as little into each other
 /// as a float is rounded by. Neither do those that lie in the same plane. Two with a common edge
 /// never count, as they can only lie on each other.
-pub(super) fn crossings(mesh: &TriangleMesh) -> Vec<[u32; 2]> {
+pub(super) async fn crossings(mesh: &TriangleMesh) -> Vec<[u32; 2]> {
     if mesh.triangles.is_empty() {
         return Vec::new();
     }
     let triangles: Vec<_> = mesh.iter_triangles().collect();
-    let tree = Tree::around(&triangles, LEAF_SIZE);
+    let tree = Tree::around_with_pauses(&triangles, LEAF_SIZE).await;
     let leaves: Vec<_> = tree.nodes.iter().filter(|node| node.is_leaf()).collect();
-    let found = parallel::each(leaves.len() as u32, |leaf| {
-        crossings_from(&triangles, &tree, leaves[leaf as usize])
+    let leaves: Vec<_> = leaves.chunks(LEAVES_AT_ONCE).collect();
+    let found = parallel::each_with_pauses(leaves.len() as u32, |some| {
+        (leaves[some as usize].iter())
+            .flat_map(|leaf| crossings_from(&triangles, &tree, leaf))
+            .collect::<Vec<_>>()
     });
+    let found = found.await;
     let mut found: Vec<_> = found.into_iter().flatten().collect();
     found.sort_unstable();
     found
@@ -117,10 +124,15 @@ fn stretch(corners: [DVec3; 3], heights: [f64; 3], line: DVec3) -> [f64; 2] {
 
 #[cfg(test)]
 mod tests {
+    use futures_lite::future::block_on;
     use glam::Vec3;
 
     use super::*;
     use crate::random::Random;
+
+    fn crossings(mesh: &TriangleMesh) -> Vec<[u32; 2]> {
+        block_on(super::crossings(mesh))
+    }
 
     /// The mesh with triangles between these corners, of which none are shared.
     fn apart(corners: &[[f32; 3]]) -> TriangleMesh {

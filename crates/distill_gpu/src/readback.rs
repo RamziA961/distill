@@ -1,6 +1,7 @@
 //! Copies a field from the GPU back to the CPU, where it can be exported and measured.
 
-use distill_core::{SdfGrid, SparseField};
+use distill_core::{SdfGrid, SparseField, parallel};
+use futures_lite::future::block_on;
 
 use crate::{
     BRICK_VOXELS, FieldFlags, SparseSdf,
@@ -37,6 +38,9 @@ pub(crate) struct PendingLayer {
     padded_row_bytes: u32,
     mapped: Mapped,
 }
+
+/// How many bricks are read before the work can pause.
+const SLOTS_AT_ONCE: u32 = 256;
 
 impl PendingLayer {
     /// Records a copy of layer `layer` of `texture`, a pool of bricks, into a buffer. Call
@@ -98,12 +102,13 @@ impl PendingLayer {
     }
 
     /// Appends the values of the bricks at `slots` in this layer to `bricks`, in the model units
-    /// of `grid`. Within each brick, x changes fastest.
+    /// of `grid`. Within each brick, x changes fastest. In a browser, this pauses so that the page
+    /// can draw.
     ///
     /// # Panics
     ///
     /// Panics if the buffer has not been mapped yet.
-    fn read(
+    async fn read(
         &self,
         grid: &SdfGrid,
         slots: std::ops::Range<u32>,
@@ -125,6 +130,9 @@ impl PendingLayer {
         let image = row * self.size.y as usize;
         let texel = SDF_TEXEL_BYTES as usize;
         for slot in slots {
+            if slot % SLOTS_AT_ONCE == 0 {
+                parallel::pause().await;
+            }
             let (x, y) = ((slot % across) * BRICK_SIDE, (slot / across) * BRICK_SIDE);
             for z in 0..side {
                 for dy in 0..side {
@@ -227,15 +235,15 @@ impl PendingSparseRead {
         for probe in [&self.coarse, &self.table, &self.counter] {
             probe.mapped.block();
         }
-        self.finish()
+        block_on(self.finish())
     }
 
-    /// The field, once it has arrived.
+    /// The field, once it has arrived. In a browser, this pauses so that the page can draw.
     ///
     /// # Panics
     ///
     /// Panics if [`Self::is_ready`] has not returned true yet.
-    pub fn finish(self) -> Result<SparseField, ReadbackError> {
+    pub async fn finish(self) -> Result<SparseField, ReadbackError> {
         let words = |probe: &WordProbe| probe.take().expect("the copy has arrived");
         let voxel_size = self.grid.voxel_size;
         let coarse = words(&self.coarse)?
@@ -257,7 +265,9 @@ impl PendingSparseRead {
             if first >= count {
                 break;
             }
-            layer.read(&self.grid, 0..(count - first).min(per_layer), &mut bricks)?;
+            layer
+                .read(&self.grid, 0..(count - first).min(per_layer), &mut bricks)
+                .await?;
         }
         Ok(SparseField::from_parts(self.grid, coarse, table, bricks)
             .expect("the GPU's field has the layout SparseField reads")

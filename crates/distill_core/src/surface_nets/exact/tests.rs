@@ -34,8 +34,8 @@ fn meshes(grid: &SdfGrid, distance: impl Fn(Vec3) -> f32) -> [TriangleMesh; 2] {
         .collect();
     let field = Field::new(*grid, &values).unwrap();
     let Ok(exact) = block_on(exact_mesh(&field, &mut Formula(distance)));
-    let meshes = [surface_nets(&field), exact];
-    let [usual, mut exact] = meshes.each_ref().map(MeshCheck::of);
+    let meshes = [block_on(surface_nets(&field)), exact];
+    let [usual, mut exact] = meshes.each_ref().map(|mesh| block_on(MeshCheck::of(mesh)));
     // Moving the vertices onto the edges of the shape can make triangles cut through each other.
     exact.crossings.clear();
     for check in [usual, exact] {
@@ -183,7 +183,7 @@ fn a_thin_rim_has_no_tunnel() {
 
 /// How many tunnels go through a mesh that is a single part.
 fn tunnels(mesh: &TriangleMesh) -> usize {
-    assert_eq!(MeshCheck::of(mesh).parts, 1);
+    assert_eq!(block_on(MeshCheck::of(mesh)).parts, 1);
     // This is Euler's formula. Each triangle has three edges, and shares each with another.
     (2 + mesh.triangles.len() / 2 - mesh.positions.len()) / 2
 }

@@ -27,7 +27,11 @@ pub(super) async fn write_meshes(
     let mut problems = Vec::new();
     let mut meshes = Vec::new();
     for (read, name) in fields {
-        let mesh = or(mesh(&read), async { Err(stop.asked().await) }).await?;
+        let making = mesh(&read);
+        let mesh = match &read.exact {
+            Some(_) => or(making, async { Err(stop.asked().await) }).await?,
+            None => making.await?,
+        };
         let mesh = mesh.scaled(units.scale());
         if mesh.is_empty() {
             problems.push(format!("The result has no surface to write as {name}."));
@@ -44,7 +48,8 @@ pub(super) async fn write_meshes(
             }
             MeshFormat::Gltf => mesh.write_glb(out),
         };
-        let (written, report) = parallel::both(|| writer.write(&path, write), || check_mesh(&mesh));
+        let (written, report) =
+            parallel::both_with_pauses(|| writer.write(&path, write), check_mesh(&mesh)).await;
         match written {
             Ok(_) => {
                 info!(
@@ -87,8 +92,8 @@ pub(super) async fn write_meshes(
 }
 
 /// Counts what is wrong with `mesh`.
-pub fn check_mesh(mesh: &TriangleMesh) -> MeshReport {
-    let check = MeshCheck::of(mesh);
+pub async fn check_mesh(mesh: &TriangleMesh) -> MeshReport {
+    let check = MeshCheck::of(mesh).await;
     MeshReport {
         solid: check.is_solid(),
         triangles: mesh.triangles.len(),
@@ -133,7 +138,7 @@ pub fn not_solid(report: &MeshReport) -> Option<String> {
 /// The mesh of the surface in `read`.
 pub(super) async fn mesh(read: &ReadBack) -> Result<TriangleMesh, UserError> {
     match &read.exact {
-        None => Ok(surface_nets(&Field::sparse(&read.field))),
+        None => Ok(surface_nets(&Field::sparse(&read.field)).await),
         Some(exact) => (exact.mesh(&read.field).await).map_err(|error| {
             UserError::new(format!(
                 "The mesh with sharp edges could not be made: {error}."

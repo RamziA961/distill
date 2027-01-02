@@ -134,7 +134,7 @@ impl<'a> Field<'a> {
     /// sparse fields, it is the cubes in cells with bricks. The voxels of a cube all lie in one
     /// cell's brick, and where a cell has no brick, the values that its brick would hold all
     /// have the same sign.
-    pub(crate) fn cells_that_may_cross(&self) -> Box<dyn Iterator<Item = UVec3> + '_> {
+    pub(crate) fn cells_that_may_cross(&self) -> Box<dyn Iterator<Item = UVec3> + Send + '_> {
         let cubes = self.grid.resolution.saturating_sub(UVec3::ONE);
         match self.by_cells() {
             None => Box::new(box_indices(cubes)),

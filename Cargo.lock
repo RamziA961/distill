@@ -2735,6 +2735,7 @@ dependencies = [
  "distill_format",
  "futures-lite",
  "glam 0.33.12",
+ "js-sys",
  "percent-encoding",
  "ron",
  "rustc-hash 2.1.5",
@@ -2742,6 +2743,9 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.27",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "zip",
 ]
 

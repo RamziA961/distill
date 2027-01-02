@@ -8,7 +8,7 @@ use std::{collections::HashMap, ops::ControlFlow};
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_bevy::{FieldId, SdfData, SdfPipeline};
-use distill_core::{MeshCheck, SdfGrid, TriangleMesh};
+use distill_core::{MeshCheck, SdfGrid, TriangleMesh, parallel};
 
 use crate::{
     error::UserError,
@@ -264,12 +264,14 @@ fn make(world: &mut World) {
 }
 
 impl Made {
-    fn of(mesh: TriangleMesh) -> Self {
+    async fn of(mesh: TriangleMesh) -> Self {
+        let check = MeshCheck::of(&mesh).await;
         let found = Found {
             triangles: mesh.triangles.len(),
             totals: Totals::of_mesh(&mesh),
-            problems: problems::find(&mesh, &MeshCheck::of(&mesh)),
+            problems: problems::find(&mesh, &check),
         };
+        parallel::pause().await;
         Self {
             drawing: Drawing::new(&mesh, &found.problems),
             found,

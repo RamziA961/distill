@@ -58,7 +58,11 @@ fn assert_within(distance: impl Fn(Vec3) -> f32, parts: [usize; 2], usual: Error
         .each_ref()
         .map(|mesh| Error::of(mesh, &grid, &distance));
     eprintln!("usual: {:?}\nexact: {:?}", errors[0], errors[1]);
-    assert_eq!(made.each_ref().map(|mesh| MeshCheck::of(mesh).parts), parts);
+    assert_eq!(
+        made.each_ref()
+            .map(|mesh| block_on(MeshCheck::of(mesh)).parts),
+        parts
+    );
     for (error, limit) in errors.into_iter().zip([usual, exact]) {
         assert!(error.is_within(limit), "{error:?} is over {limit:?}");
     }

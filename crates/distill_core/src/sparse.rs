@@ -462,6 +462,8 @@ pub(crate) fn box_indices(size: UVec3) -> impl Iterator<Item = UVec3> {
 mod tests {
     use glam::{Vec2, Vec3};
 
+    use futures_lite::future::block_on;
+
     use super::*;
     use crate::random::Random;
     use crate::{geometry::Aabb, surface_nets};
@@ -731,9 +733,9 @@ mod tests {
         let region = grid.bounds();
         assert_eq!(sparse.extent(&region), dense.extent(&region));
         assert_eq!(
-            surface_nets(&sparse).positions,
-            surface_nets(&dense).positions
+            block_on(surface_nets(&sparse)).positions,
+            block_on(surface_nets(&dense)).positions
         );
-        assert!(!surface_nets(&sparse).is_empty());
+        assert!(!block_on(surface_nets(&sparse)).is_empty());
     }
 }

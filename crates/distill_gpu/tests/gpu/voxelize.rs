@@ -6,6 +6,7 @@ use distill_core::{BAND_VOXELS, BRICK, Bvh, Field, SdfGrid, SparseField, surface
 use distill_gpu::{
     Band, PassTimer, SdfFormatError, SparseSdf, Voxelizer, check_sdf_format, read_sparse,
 };
+use futures_lite::future::block_on;
 use glam::{Quat, UVec3, Vec3};
 
 use super::{
@@ -313,7 +314,7 @@ fn large_sphere_round_trips() {
         })
         .count();
 
-    let mesh = surface_nets(&Field::new(grid, &values).unwrap());
+    let mesh = block_on(surface_nets(&Field::new(grid, &values).unwrap()));
     assert!(!mesh.is_empty());
     let stray = mesh
         .positions

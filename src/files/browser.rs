@@ -4,11 +4,10 @@
 use std::{
     io::{self, Write},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
-use bevy::{platform::time::Instant, tasks::IoTaskPool};
-use js_sys::{Array, Promise, Uint8Array};
+use bevy::tasks::IoTaskPool;
+use js_sys::{Array, Uint8Array};
 use rfd::AsyncFileDialog;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
@@ -105,35 +104,6 @@ pub fn show_in_tab(title: &str, unsaved: bool) {
 /// Where the written files are, as text for the user.
 pub fn place(_: &Path) -> String {
     "In the browser's downloads".to_string()
-}
-
-/// How long the page may go without drawing while files are being written.
-const HELD_UP: Duration = Duration::from_millis(100);
-
-/// Calls `item`, which may for example write a file, for each number below `count`. Returns the
-/// results in order. In between, the page can draw and respond.
-pub async fn each_while_drawing<T>(count: u32, item: impl Fn(u32) -> T) -> Vec<T> {
-    let mut results = Vec::new();
-    let mut drawn = Instant::now();
-    for i in 0..count {
-        results.push(item(i));
-        if drawn.elapsed() > HELD_UP {
-            let_page_draw().await;
-            drawn = Instant::now();
-        }
-    }
-    results
-}
-
-/// Lets the page do other work. This uses a timer, because a page in the background does not
-/// draw any frames to wait for.
-async fn let_page_draw() {
-    let turn = Promise::new(&mut |resolve, _| {
-        if let Some(window) = web_sys::window() {
-            _ = window.set_timeout_with_callback(&resolve);
-        }
-    });
-    _ = JsFuture::from(turn).await;
 }
 
 /// Does nothing, because a browser has no folders.

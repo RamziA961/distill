@@ -63,7 +63,9 @@ which part may use which other.
 - **The editor never waits for the GPU.** Browsers do not allow it, and it would freeze the
   window. Only the command line and the control server may wait, and the control server not
   for long, as it answers on the window's own thread. Work that is shared between threads
-  goes through `parallel` in `distill_core`, because browsers have no threads.
+  goes through `parallel` in `distill_core`, because browsers have no threads. If it can
+  take longer than a moment, it uses the functions there that pause, so that the page can
+  draw.
 - **Nothing in the app depends on `src/ui` except `main.rs`**, which puts the app together.
   The UI uses the object, the commands and the exports, and they work without a window, as
   the command line needs. If one of them has something to tell the user, it returns it or

@@ -235,8 +235,8 @@ For the mesh that an export would write, these are:
   refuse them. Slivers are harmless in most programs. You cannot edit the triangles
   themselves. What helps is to change a step, or to use the standard mesh.
 
-The mesh is made again each time the model changes. In a browser, the page can stand still
-for a few seconds while a large one is checked.
+The mesh is made again each time the model changes. In a browser, a large one takes a few
+seconds, and the page can move less smoothly meanwhile.
 
 For the source mesh, there is only the **Wireframe**.
 
