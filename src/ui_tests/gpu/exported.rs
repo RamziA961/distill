@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::view::{
-    camera::orbit::OrbitCamera,
     exported_view::{ExportedTools, ExportedView, Kind, Progress},
     mode::Mode,
 };
@@ -39,11 +38,6 @@ fn count(app: &TestApp, kind: Kind) -> Option<usize> {
             .find_map(|(of, count)| (of == kind).then_some(count)),
         Progress::Failed(_) | Progress::Making => None,
     }
-}
-
-fn target(app: &mut TestApp) -> Vec3 {
-    let mut cameras = app.app.world_mut().query::<&OrbitCamera>();
-    cameras.single(app.app.world()).unwrap().target
 }
 
 /// This is said in the same corner as all other work.

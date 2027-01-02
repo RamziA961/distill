@@ -18,6 +18,7 @@ use crate::{
     files::scripted::{answer_next, suggested},
     object::Actor,
     output::{AgentExports, Exported},
+    view::camera::orbit::OrbitCamera,
 };
 use test_tag::tag;
 
@@ -54,6 +55,20 @@ fn exports_are_written_and_give_notice_for_a_while() {
     let slices = std::fs::File::open(dir.join("ball.zip")).unwrap();
     assert!(zip::ZipArchive::new(slices).unwrap().len() > 50);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// What the camera looks at, once it has stopped moving.
+fn target(app: &mut TestApp) -> Vec3 {
+    let mut still = 0;
+    let mut last = None;
+    while still < 5 {
+        app.frame();
+        let mut cameras = app.app.world_mut().query::<&OrbitCamera>();
+        let now = *cameras.single(app.app.world()).unwrap();
+        still = if last == Some(now) { still + 1 } else { 0 };
+        last = Some(now);
+    }
+    last.unwrap().target
 }
 
 /// Adds a step with this `script`.

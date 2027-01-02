@@ -6,7 +6,6 @@ use distill_solid::Kind::{self, FreeShape, SoftSeam, TooSmall};
 
 use super::*;
 use crate::view::{
-    camera::orbit::OrbitCamera,
     exported_view::{self, ExportedTools, ExportedView, MadeOf, Progress},
     mode::Mode,
 };
@@ -65,11 +64,6 @@ fn failure(app: &mut TestApp) -> String {
     };
     app.run_until(|app| why(app).is_some());
     why(app).unwrap()
-}
-
-fn target(app: &mut TestApp) -> Vec3 {
-    let mut cameras = app.app.world_mut().query::<&OrbitCamera>();
-    cameras.single(app.app.world()).unwrap().target
 }
 
 #[tag(export)]
@@ -249,6 +243,19 @@ fn the_plain_model_follows_a_change_during_the_work() {
         let (_, field, _) = preview.1;
         field != before.1.1
     });
+}
+
+/// The list has the same button as for the mesh, but is there at first.
+#[tag(export)]
+#[test]
+fn the_list_can_be_put_away() {
+    let mut app = solid_of(EGG);
+    wait(&mut app);
+    assert!(app.shows(FreeShape.name()));
+    app.click(Icon::Problems.glyph());
+    assert!(!app.shows(FreeShape.name()));
+    app.click(Icon::Problems.glyph());
+    assert!(app.shows(FreeShape.name()));
 }
 
 /// The work on the egg is under way when the box takes its place.

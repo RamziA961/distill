@@ -1,7 +1,7 @@
 //! The toolbar at the top of the 3D view, in the middle. It chooses the mode of the view, and has the
 //! tools of that mode. Those for the field are the way it is drawn, the section, the measuring tools
-//! and the light. Both meshes have a wireframe, and the solid has no tools. The floor and the list of
-//! controls are there in every mode.
+//! and the light. Both meshes have a wireframe, and the exported mesh and the solid have a list of
+//! problems. The floor and the list of controls are there in every mode.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_egui::egui;
@@ -158,8 +158,10 @@ pub(super) fn draw_toolbar(
                             exported::tools(ui, &mut exported_tools, &mut edges.0);
                             ui.separator();
                         }
-                        // Everything about it is in the corner of the view.
-                        Mode::Solid => {}
+                        Mode::Solid => {
+                            exported::problems_toggle(ui, &mut exported_tools);
+                            ui.separator();
+                        }
                         Mode::Source => {
                             wireframe_toggle(ui, &mut edges.0);
                             ui.separator();

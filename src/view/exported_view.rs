@@ -17,7 +17,7 @@ use crate::{
     object::{refuse_broken, settled},
     output::{Background, Examined},
     view::{
-        camera::{CameraControls, MainCamera, orbit::OrbitCamera, turn::Turn},
+        camera::{CameraControls, turn::Turn},
         mode::{Mode, OFFERS_SOLID, ShownIn},
         triangles::usual_edge,
     },
@@ -230,7 +230,7 @@ impl ExportedTools {
 struct Drawn;
 
 /// What is marked in one mode means nothing in the next, and a mode starts afresh when it is entered
-/// again. The tool that marks is always on for a solid.
+/// again. The tool that marks is on from the start for a solid.
 fn put_tools_away(mode: Res<Mode>, mut tools: ResMut<ExportedTools>) {
     tools.problems = (*mode == Mode::Solid).then(Marking::default);
 }
@@ -405,7 +405,6 @@ fn look_at_picked(
     tools: Res<ExportedTools>,
     mut last: Local<u32>,
     drawn: Query<&GlobalTransform, With<Drawn>>,
-    mut orbit: Single<&mut OrbitCamera, With<MainCamera>>,
     mut turns: MessageWriter<Turn>,
 ) {
     let looks = tools.problems.as_ref().map_or(0, |marking| marking.looks);
@@ -418,13 +417,11 @@ fn look_at_picked(
     let (Some(problem), Some(drawn)) = (found.problem(picked), drawn.iter().next()) else {
         return;
     };
-    orbit.look_closer(
-        drawn.transform_point(problem.center),
-        problem.from * drawn.scale().x,
-    );
-    if problem.outward != Vec3::ZERO {
-        turns.write(Turn::From(problem.outward));
-    }
+    turns.write(Turn::LookAt {
+        target: drawn.transform_point(problem.center),
+        distance: problem.from * drawn.scale().x,
+        from: (problem.outward != Vec3::ZERO).then_some(problem.outward),
+    });
 }
 
 /// Makes the ring of the problem that was picked stand out.

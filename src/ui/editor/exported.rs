@@ -61,6 +61,11 @@ pub(super) fn tools(ui: &mut egui::Ui, tools: &mut ExportedTools, edges: &mut bo
     }
     ui.separator();
     wireframe_toggle(ui, edges);
+    problems_toggle(ui, tools);
+}
+
+/// A button that shows or hides the list of problems, and what marks them in the view.
+pub(super) fn problems_toggle(ui: &mut egui::Ui, tools: &mut ExportedTools) {
     let is_on = tools.problems.is_some();
     let problems = ui.selectable_label(is_on, Icon::Problems.large());
     if problems
@@ -72,7 +77,7 @@ pub(super) fn tools(ui: &mut egui::Ui, tools: &mut ExportedTools, edges: &mut bo
 }
 
 /// Says how many triangles or faces there are, and the size and volume, or why there is nothing to
-/// show. Lists the problems, which for a mesh has to be asked for.
+/// show. Lists the problems if that tool is on.
 pub(super) fn legend(
     ui: &mut egui::Ui,
     view: &ExportedView,
@@ -89,6 +94,7 @@ pub(super) fn legend(
         Progress::Done(found) => {
             if let Some(marking) = &mut tools.problems {
                 problems(ui, found, marking);
+                ui.add_space(theme::space::MEDIUM);
             }
             let (text, hint) = match found.made_of {
                 MadeOf::Triangles(count) => (
