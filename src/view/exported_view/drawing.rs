@@ -49,6 +49,13 @@ impl Material for ProblemMaterial {
         "embedded://distill/view/exported_view/problem.wesl".into()
     }
 
+    fn alpha_mode(&self) -> AlphaMode {
+        match self.color.alpha < 1.0 {
+            true => AlphaMode::Blend,
+            false => AlphaMode::Opaque,
+        }
+    }
+
     fn enable_prepass() -> bool {
         false
     }
@@ -173,6 +180,7 @@ impl Drawing {
             ));
             if let Some(corners) = marked.corners {
                 let corners = Mesh3d(add(world, corners));
+                let color = color.with_alpha(kind.opacity());
                 let bright = MeshMaterial3d(add(world, ProblemMaterial { color }));
                 world.spawn((ChildOf(marks), corners, bright, always));
             }

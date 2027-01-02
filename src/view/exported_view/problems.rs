@@ -33,6 +33,16 @@ impl Kind {
         matches!(self, Self::InSolid(_))
     }
 
+    /// How much its colour covers the surface, from 0 to 1. What is wrong with a mesh is tiny, and has
+    /// to stand out. A place without a face can be a whole side of the model, whose shape should still
+    /// be seen.
+    pub(super) fn opacity(self) -> f32 {
+        match self {
+            Self::InSolid(_) => 0.5,
+            _ => 1.0,
+        }
+    }
+
     /// Its colour in the view, as linear red, green and blue.
     pub fn color(self) -> [f32; 3] {
         match self {
