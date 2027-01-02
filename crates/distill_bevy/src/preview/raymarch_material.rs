@@ -72,6 +72,15 @@ impl From<&RaymarchValues> for PreviewView {
 }
 
 impl RaymarchMaterialExtension {
+    /// The same field, drawn as [`PreviewView::Shaded`] and without a section.
+    pub fn plain(&self) -> Self {
+        Self {
+            view: PreviewView::Shaded,
+            section: GpuSection::default(),
+            ..self.clone()
+        }
+    }
+
     fn values(&self) -> RaymarchValues {
         RaymarchValues {
             grid: self.grid,

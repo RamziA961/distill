@@ -19,13 +19,12 @@ pub struct Examined {
 }
 
 /// Tries to build the solid of a model. `field` is its result, and `exact` knows its exact surface.
-pub(super) async fn examine(
-    exact: &ExactMesher,
-    field: &SparseField,
-) -> Result<Examined, NotExact> {
+pub(super) async fn examine(exact: &ExactMesher, field: SparseField) -> Result<Examined, NotExact> {
     let grid = field.grid();
     let mut surface = exact.surface().await?;
-    let mesh = surface.mesh(field).await?;
+    let mesh = surface.mesh(&field).await?;
+    // The field can be much larger than the mesh, and the rest takes the longest.
+    drop(field);
     let found = recognise(mesh.clone(), grid.voxel_size, &mut surface).await?;
     let faces = found.list().len();
     let problems = match build(found) {

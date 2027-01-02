@@ -1,7 +1,7 @@
 //! What is in the way of a solid.
 
 use bevy::prelude::*;
-use distill_core::TriangleMesh;
+use distill_core::{TriangleMesh, parallel};
 use distill_solid::Problem as InTheWay;
 
 use super::{Kind, Problem, corners};
@@ -14,13 +14,15 @@ const AWAY: f32 = 3.0;
 const AWAY_FROM_POINT: f32 = 40.0;
 
 /// Everything that is in the way of the solid of a model, by kind. Only the kinds that were found are
-/// there, each with its largest first.
-pub fn find(examined: &Examined) -> Vec<(Kind, Vec<Problem>)> {
+/// there, each with its largest first. There can be thousands on a large mesh, so this pauses after
+/// each.
+pub async fn find(examined: &Examined) -> Vec<(Kind, Vec<Problem>)> {
     let mesh = &examined.mesh;
     let middles: Vec<Vec3> = mesh.iter_triangles().map(|t| t.centroid()).collect();
     let mut found: Vec<(Kind, Vec<Problem>)> = Vec::new();
     for problem in &examined.problems {
-        // Without a model there is nothing to look at.
+        parallel::pause().await;
+        // Only an empty model has a problem that is nowhere, and there is no mesh of that.
         let Some(point) = problem.point() else {
             continue;
         };
@@ -71,4 +73,50 @@ fn facing(
         let normal = mesh.triangle(triangle as usize).area_normal();
         normal.normalize_or_zero()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::{math::DVec3, tasks::block_on};
+    use distill_solid::Kind as Cause;
+
+    use super::*;
+
+    /// What is found if `problems` are in the way of a model with two triangles. The one at the origin
+    /// faces up, and the one 10 along x faces down.
+    fn found(problems: Vec<InTheWay>) -> Vec<(Kind, Vec<Problem>)> {
+        let corners = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let far = corners.map(|corner| corner + 10.0 * Vec3::X);
+        block_on(find(&Examined {
+            mesh: TriangleMesh {
+                positions: [corners, far].concat(),
+                triangles: vec![[0, 1, 2], [3, 5, 4]],
+            },
+            voxel: 0.5,
+            faces: 0,
+            problems,
+        }))
+    }
+
+    #[test]
+    fn a_point_is_seen_from_where_the_nearest_triangle_faces() {
+        let at = DVec3::new(9.0, 0.0, 0.0);
+        let problems = vec![
+            InTheWay::Corner(DVec3::ZERO),
+            InTheWay::Edge(at),
+            InTheWay::Corner(at),
+        ];
+        let found = found(problems);
+        let kinds: Vec<_> = found.iter().map(|(kind, all)| (*kind, all.len())).collect();
+        let [corner, edge] = [Cause::Corner, Cause::Edge].map(Kind::InSolid);
+        assert_eq!(kinds, [(corner, 2), (edge, 1)]);
+        let [near, far] = &found[0].1[..] else {
+            panic!("two corners");
+        };
+        assert_eq!((near.center, near.outward), (Vec3::ZERO, Vec3::Z));
+        assert_eq!((far.center, far.outward), (at.as_vec3(), Vec3::NEG_Z));
+        // There is nothing to colour, and the camera still keeps its distance.
+        assert!(far.corners.is_empty());
+        assert_eq!(far.from, 20.0);
+    }
 }

@@ -8,7 +8,7 @@
 use std::ops::ControlFlow;
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
-use distill_bevy::{FieldId, SdfData, SdfPipeline};
+use distill_bevy::{FieldId, PipelineStatus, SdfData, SdfPipeline};
 use distill_core::{MeshCheck, SdfGrid, TriangleMesh, parallel};
 
 use crate::{
@@ -18,7 +18,8 @@ use crate::{
     output::{Background, Examined},
     view::{
         camera::{CameraControls, MainCamera, orbit::OrbitCamera, turn::Turn},
-        mode::{Mode, ShownIn},
+        mode::{Mode, OFFERS_SOLID, ShownIn},
+        triangles::usual_edge,
     },
 };
 use drawing::{Drawing, MarkerMaterial, Marks};
@@ -27,15 +28,16 @@ use problems::{Problem, in_mesh, in_solid};
 
 mod drawing;
 mod problems;
+mod stand_in;
 
 /// Makes and draws the exported mesh and the solid in their modes.
 pub struct ExportedViewPlugin;
 
 impl Plugin for ExportedViewPlugin {
     fn build(&self, app: &mut App) {
-        let changed = resource_changed::<ExportedView>.or_eager(resource_changed::<MeshTools>);
+        let changed = resource_changed::<ExportedView>.or_eager(resource_changed::<ExportedTools>);
         app.init_resource::<ExportedView>()
-            .init_resource::<MeshTools>()
+            .init_resource::<ExportedTools>()
             .add_plugins(drawing::plugin)
             .add_systems(
                 Update,
@@ -43,6 +45,7 @@ impl Plugin for ExportedViewPlugin {
                     notice_change,
                     put_tools_away.run_if(resource_changed::<Mode>),
                     make.run_if(resource_exists::<RenderDevice>.and_then(has_work)),
+                    stand_in::update,
                     (
                         look_at_picked.before(CameraControls),
                         highlight_picked,
@@ -146,33 +149,22 @@ impl ExportedView {
             Stage::Shown(found) => Progress::Done(found),
         }
     }
-
-    /// What is marked before the user chooses. In a solid, that is all that is in its way, because
-    /// someone who looks at it wants to know just that.
-    fn first_marking(&self) -> Option<Marking> {
-        match (&self.what, &self.stage) {
-            (What::Solid, Stage::Shown(found)) => {
-                Some(Marking::of(found.problems().map(|(kind, _)| kind)))
-            }
-            _ => None,
-        }
-    }
 }
 
-/// What the user has chosen to see of the exported mesh.
+/// What the user has chosen to see of the exported mesh or the solid.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
-pub struct MeshTools {
+pub struct ExportedTools {
     /// Whether the mesh is made with sharp edges.
     pub sharp_edges: bool,
     /// The tool that marks what is wrong, if it is on.
     pub problems: Option<Marking>,
 }
 
-/// Which problems the user has asked to see. At first, none are marked in a mesh, and all are in a
-/// solid.
+/// Which problems are marked. At first, none are in a mesh, and all are in a solid.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marking {
-    kinds: Vec<Kind>,
+    /// The kinds for which the user has chosen otherwise.
+    changed: Vec<Kind>,
     picked: Option<Picked>,
     /// How often the user has asked to look at a problem. This tells apart two requests for the same
     /// one, between which the user may have looked elsewhere.
@@ -187,26 +179,19 @@ pub struct Picked {
 }
 
 impl Marking {
-    /// Marks the problems of all these kinds.
-    fn of(kinds: impl Iterator<Item = Kind>) -> Self {
-        Self {
-            kinds: kinds.collect(),
-            ..Self::default()
-        }
-    }
-
     /// Whether the problems of this kind are marked.
     pub fn has(&self, kind: Kind) -> bool {
-        self.kinds.contains(&kind)
+        self.changed.contains(&kind) != kind.is_marked_at_first()
     }
 
     /// Marks the problems of this kind, or no longer if they are marked.
     pub fn toggle(&mut self, kind: Kind) {
-        if self.has(kind) {
-            self.kinds.retain(|&other| other != kind);
+        match self.changed.iter().position(|&changed| changed == kind) {
+            Some(at) => _ = self.changed.swap_remove(at),
+            None => self.changed.push(kind),
+        }
+        if !self.has(kind) {
             self.picked.take_if(|picked| picked.kind == kind);
-        } else {
-            self.kinds.push(kind);
         }
     }
 
@@ -233,7 +218,7 @@ impl Marking {
     }
 }
 
-impl MeshTools {
+impl ExportedTools {
     fn picked(&self) -> Option<Picked> {
         self.problems.as_ref()?.picked
     }
@@ -245,12 +230,19 @@ impl MeshTools {
 struct Drawn;
 
 /// What is marked in one mode means nothing in the next, and a mode starts afresh when it is entered
-/// again.
-fn put_tools_away(view: Res<ExportedView>, mut tools: ResMut<MeshTools>) {
-    let marking = view.first_marking();
-    if tools.problems != marking {
-        tools.problems = marking;
-    }
+/// again. The tool that marks is always on for a solid.
+fn put_tools_away(mode: Res<Mode>, mut tools: ResMut<ExportedTools>) {
+    tools.problems = (*mode == Mode::Solid).then(Marking::default);
+}
+
+/// What the mesh or the solid is made from. If any of this changes, it has to be made again.
+#[derive(Clone, Copy, PartialEq)]
+struct MadeFrom {
+    model: Entity,
+    field: FieldId,
+    grid: SdfGrid,
+    /// The first step that is broken. Nothing is made then, and the field stays the same.
+    broken_step: Option<usize>,
 }
 
 /// Drops what was made, or the work on it, once it should be made of another result or in another
@@ -258,14 +250,19 @@ fn put_tools_away(view: Res<ExportedView>, mut tools: ResMut<MeshTools>) {
 fn notice_change(
     mode: Res<Mode>,
     mut view: ResMut<ExportedView>,
-    mut tools: ResMut<MeshTools>,
-    results: Query<(Entity, &SdfData)>,
-    mut last: Local<Option<(Entity, FieldId, SdfGrid)>>,
+    mut tools: ResMut<ExportedTools>,
+    results: Query<(Entity, &SdfData, &PipelineStatus)>,
+    mut last: Local<Option<MadeFrom>>,
 ) {
     // `SdfData` also changes with the preview, which an export does not read. A run never writes to
     // the field that is the result, so a new result is always another field.
     let results = results.iter().next();
-    let result = results.map(|(model, sdf)| (model, sdf.sdf.id(), sdf.grid));
+    let result = results.map(|(model, sdf, status)| MadeFrom {
+        model,
+        field: sdf.sdf.id(),
+        grid: sdf.grid,
+        broken_step: status.broken().next(),
+    });
     let what = match *mode {
         Mode::Mesh => What::Mesh {
             sharp_edges: tools.sharp_edges,
@@ -307,7 +304,7 @@ fn make(world: &mut World) {
             match in_mode && settled(world) {
                 true => match start(world, what) {
                     Ok(making) => Stage::Making(making),
-                    Err(error) => Stage::Failed(error),
+                    Err(error) => fail(world, error, mode),
                 },
                 false => Stage::Wanted,
             }
@@ -319,23 +316,19 @@ fn make(world: &mut World) {
                 draw(world, made.drawing, mode);
                 Stage::Shown(made.found)
             }
-            ControlFlow::Break(Err(error)) => Stage::Failed(error),
+            ControlFlow::Break(Err(error)) => fail(world, error, mode),
         },
         stage => stage,
     };
-    let is_new = matches!(stage, Stage::Shown(_));
-    let mut view = world.resource_mut::<ExportedView>();
-    view.stage = stage;
-    // This happens once for each solid, as there is nothing left to make after it.
-    if is_new && let Some(marking) = view.first_marking() {
-        world.resource_mut::<MeshTools>().problems = Some(marking);
-    }
+    world.resource_mut::<ExportedView>().stage = stage;
 }
 
 fn start(world: &mut World, what: What) -> Result<Background<Result<Made, UserError>>, UserError> {
     match what {
         What::Mesh { sharp_edges } => Background::mesh(world, sharp_edges, Made::of_mesh),
-        What::Solid => Background::solid(world, Made::of_solid),
+        // The condition lets the compiler leave all code for the solid out of a build without its mode.
+        What::Solid if OFFERS_SOLID => Background::solid(world, Made::of_solid),
+        What::Solid => Err(UserError::new("This build of distill cannot make solids.")),
     }
 }
 
@@ -350,8 +343,9 @@ impl Made {
             problems: in_mesh::find(&mesh, &check),
         };
         parallel::pause().await;
+        let edge_length = usual_edge(mesh.iter_triangles());
         Self {
-            drawing: Drawing::new(&mesh, &found.problems, true),
+            drawing: Drawing::new(&mesh, &found.problems, Some(edge_length)),
             found,
         }
     }
@@ -362,11 +356,11 @@ impl Made {
         let found = Found {
             made_of: MadeOf::Faces(examined.faces),
             totals,
-            problems: in_solid::find(&examined),
+            problems: in_solid::find(&examined).await,
         };
         parallel::pause().await;
         Self {
-            drawing: Drawing::new(&examined.mesh, &found.problems, false),
+            drawing: Drawing::new(&examined.mesh, &found.problems, None),
             found,
         }
     }
@@ -382,19 +376,30 @@ fn clear(world: &mut World) {
 
 /// Draws what was made, which is then shown in this `mode`.
 fn draw(world: &mut World, drawing: Drawing, mode: Mode) {
+    if let Some(parent) = add_drawn(world, mode) {
+        drawing.spawn(world, parent);
+    }
+}
+
+/// Leaves the view empty in this `mode`, because there is nothing to show. The field in its place
+/// could be taken for what an export writes.
+fn fail(world: &mut World, error: UserError, mode: Mode) -> Stage {
+    add_drawn(world, mode);
+    Stage::Failed(error)
+}
+
+/// Adds the entity for what is shown in this `mode`, with nothing in it yet.
+fn add_drawn(world: &mut World, mode: Mode) -> Option<Entity> {
     let mut models = world.query_filtered::<Entity, With<SdfPipeline>>();
-    let Some(model) = models.iter(world).next() else {
-        return;
-    };
-    let parent = (Drawn, ShownIn(mode), Transform::default());
-    let parent = world.spawn((parent, ChildOf(model))).id();
-    drawing.spawn(world, parent);
+    let model = models.iter(world).next()?;
+    let drawn = (Drawn, ShownIn(mode), Transform::default());
+    Some(world.spawn((drawn, ChildOf(model))).id())
 }
 
 /// Moves the camera to the picked problem each time the user asks, to look at it from outside.
 fn look_at_picked(
     view: Res<ExportedView>,
-    tools: Res<MeshTools>,
+    tools: Res<ExportedTools>,
     mut last: Local<u32>,
     drawn: Query<&GlobalTransform, With<Drawn>>,
     mut orbit: Single<&mut OrbitCamera, With<MainCamera>>,
@@ -421,7 +426,7 @@ fn look_at_picked(
 
 /// Makes the ring of the problem that was picked stand out.
 fn highlight_picked(
-    tools: Res<MeshTools>,
+    tools: Res<ExportedTools>,
     marks: Query<(&Marks, &Children)>,
     rings: Query<&MeshMaterial3d<MarkerMaterial>>,
     mut materials: ResMut<Assets<MarkerMaterial>>,
@@ -440,7 +445,7 @@ fn highlight_picked(
 }
 
 /// Draws the marks of the kinds that the user has asked to see.
-fn show_marks(tools: Res<MeshTools>, mut marks: Query<(&Marks, &mut Visibility)>) {
+fn show_marks(tools: Res<ExportedTools>, mut marks: Query<(&Marks, &mut Visibility)>) {
     for (Marks(kind), mut visibility) in &mut marks {
         let marking = tools.problems.as_ref();
         visibility.set_if_neq(match marking.is_some_and(|marking| marking.has(*kind)) {

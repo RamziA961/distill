@@ -19,7 +19,7 @@ use bevy::{
 use distill_core::TriangleMesh;
 
 use super::problems::{Kind, Problem, corners};
-use crate::view::triangles::{TriangleMaterial, WithoutEdges, usual_edge};
+use crate::view::triangles::{TriangleMaterial, WithoutEdges};
 
 pub(super) fn plugin(app: &mut App) {
     embedded_asset!(app, "problem.wesl");
@@ -98,7 +98,6 @@ pub(super) struct Drawing {
     surface: Mesh,
     /// The box around the surface, without which Bevy would look for it on the window's thread.
     bounds: Option<Aabb>,
-    /// About how long the edges of the triangles are, or `None` if they are never drawn.
     edge_length: Option<f32>,
     marks: Vec<(Kind, Marked)>,
 }
@@ -111,12 +110,12 @@ struct Marked {
 }
 
 impl Drawing {
-    /// Draws `mesh` and marks its `problems`. The edges of its triangles can be drawn if `has_edges`
-    /// is set.
+    /// Draws `mesh` and marks its `problems`. `edge_length` is about how long the edges of its
+    /// triangles are, or `None` if they are never drawn.
     pub(super) fn new(
         mesh: &TriangleMesh,
         problems: &[(Kind, Vec<Problem>)],
-        has_edges: bool,
+        edge_length: Option<f32>,
     ) -> Self {
         // The shader needs the three corners of a triangle after each other, so no two triangles
         // share a vertex.
@@ -135,7 +134,7 @@ impl Drawing {
         Self {
             bounds: surface.get_aabb(),
             surface,
-            edge_length: has_edges.then(|| usual_edge(mesh.iter_triangles())),
+            edge_length,
             marks: marks.collect(),
         }
     }

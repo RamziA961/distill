@@ -4,7 +4,10 @@
 //! folder in which the app runs, so that no earlier files are overwritten. The Export panel asks
 //! for the folder first.
 
-use std::path::{Path, PathBuf};
+use std::{
+    fmt::Display,
+    path::{Path, PathBuf},
+};
 
 use bevy::{
     prelude::*,
@@ -163,8 +166,6 @@ fn start_export(
             ..
         }
     );
-    let broken = world.run_system_cached(refuse_broken_models);
-    broken.map_err(|error| UserError::new(format!("The export could not start: {error}")))??;
     let copies = start_copies(world, sharp_edges.then_some(ExactFor::SharpEdges))?;
     let object = world.get_resource::<OpenObject>();
     let exporting = Exporting {
@@ -189,11 +190,15 @@ fn refuse_broken_models(
 }
 
 /// Starts to copy every computed SDF from the GPU, without waiting for it. If something
-/// needs the exact surface too, also gets what knows it, and fails if the model has none.
+/// needs the exact surface too, also gets what knows it, and fails if the model has none. Also fails
+/// if a step is broken, as the model is then not what the steps make.
 fn start_copies(world: &mut World, exact: Option<ExactFor>) -> Result<Copies, UserError> {
-    world
-        .run_system_cached_with(copy_fields, exact)
-        .map_err(|error| UserError::new(format!("The export could not start: {error}")))?
+    let cannot_start =
+        |error: &dyn Display| UserError::new(format!("The result could not be read: {error}"));
+    let broken = world.run_system_cached(refuse_broken_models);
+    broken.map_err(|error| cannot_start(&error))??;
+    let copies = world.run_system_cached_with(copy_fields, exact);
+    copies.map_err(|error| cannot_start(&error))?
 }
 
 fn copy_fields(
@@ -293,10 +298,9 @@ impl Copies {
             }
         }
         if fields.is_empty() {
-            let why = if problems.is_empty() {
-                "Nothing to export: no object is open.".to_string()
-            } else {
-                format!("Nothing to export. {}", problems.join(" "))
+            let why = match problems.is_empty() {
+                true => "No object is open.".to_string(),
+                false => problems.join(" "),
             };
             return Err(UserError::new(why));
         }
@@ -305,9 +309,7 @@ impl Copies {
         }
         let has_solid = |read: &ReadBack| Field::sparse(&read.field).has_solid();
         if !fields.iter().any(has_solid) {
-            return Err(UserError::new(
-                "Nothing to export: the result has no solid in it.",
-            ));
+            return Err(UserError::new("The result is empty: none of it is solid."));
         }
         Ok(fields)
     }

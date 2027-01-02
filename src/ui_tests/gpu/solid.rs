@@ -1,11 +1,13 @@
 //! Tests of the mode that shows whether the model can become a solid, and what is in the way.
 
+use bevy::camera::visibility::RenderLayers;
+use distill_bevy::{PreviewView, RaymarchMaterial, RaymarchRenderTarget};
 use distill_solid::Kind::{self, FreeShape, SoftSeam, TooSmall};
 
 use super::*;
 use crate::view::{
     camera::orbit::OrbitCamera,
-    exported_view::{self, ExportedView, MadeOf, MeshTools, Progress},
+    exported_view::{self, ExportedTools, ExportedView, MadeOf, Progress},
     mode::Mode,
 };
 
@@ -22,6 +24,9 @@ const BOX: &str = "fn sdf(p: vec3<f32>, d: f32) -> f32 {
 const EGG: &str = "fn sdf(p: vec3<f32>, d: f32) -> f32 {
     return 0.6 * (length(p * vec3(1.0, 1.6, 1.0)) - 0.6);
 }";
+
+/// A field that is solid everywhere, and so has no surface.
+const FULL: &str = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return -1.0; }";
 
 /// A new object with a step that has this `script`, in the mode for the solid.
 fn solid_of(script: &str) -> TestApp {
@@ -52,6 +57,16 @@ fn wait(app: &mut TestApp) -> (MadeOf, Vec<(Kind, usize)>) {
     found(app).unwrap()
 }
 
+/// Waits until it is clear that there can be no solid, and returns why.
+fn failure(app: &mut TestApp) -> String {
+    let why = |app: &TestApp| match app.app.world().resource::<ExportedView>().progress() {
+        Progress::Failed(error) => Some(error.to_string()),
+        _ => None,
+    };
+    app.run_until(|app| why(app).is_some());
+    why(app).unwrap()
+}
+
 fn target(app: &mut TestApp) -> Vec3 {
     let mut cameras = app.app.world_mut().query::<&OrbitCamera>();
     cameras.single(app.app.world()).unwrap().target
@@ -72,13 +87,95 @@ fn what_is_in_the_way_is_marked_at_once_and_gone_once_it_is_solved() {
     let mut app = solid_of(EGG);
     assert_eq!(wait(&mut app).1, [(FreeShape, 1)]);
     assert!(app.shows(FreeShape.name()) && app.shows(FreeShape.help()));
-    let tools = app.app.world().resource::<MeshTools>();
+    let tools = app.app.world().resource::<ExportedTools>();
     let marking = tools.problems.as_ref().unwrap();
     assert!(marking.has(exported_view::Kind::InSolid(FreeShape)));
 
     add_script(&mut app, BOX);
     app.run_until(|app| found(app).is_none());
     assert_eq!(wait(&mut app), (MadeOf::Faces(6), vec![]));
+}
+
+/// Someone who hides the rest to work on one thing does not get it back with each change.
+#[tag(export)]
+#[test]
+fn what_the_user_hides_stays_hidden_until_the_mode_is_entered_again() {
+    let mut app = solid_of(EGG);
+    wait(&mut app);
+    let is_marked = |app: &TestApp| {
+        let tools = app.app.world().resource::<ExportedTools>();
+        let marking = tools.problems.as_ref().unwrap();
+        marking.has(exported_view::Kind::InSolid(FreeShape))
+    };
+    app.click(FreeShape.name());
+    assert!(!is_marked(&app));
+    add_script(&mut app, &EGG.replace("1.6", "1.5"));
+    app.run_until(|app| found(app).is_none());
+    assert_eq!(wait(&mut app).1, [(FreeShape, 1)]);
+    assert!(!is_marked(&app));
+
+    app.enter(Icon::Field);
+    app.enter(Icon::Solid);
+    assert!(found(&app).is_some(), "the solid is still there");
+    assert!(is_marked(&app));
+}
+
+/// A step that does not compile leaves the last model in place, which is not what the steps make.
+#[tag(export)]
+#[test]
+fn a_broken_step_gets_no_verdict() {
+    let mut app = solid_of(BOX);
+    wait(&mut app);
+    let set = |app: &mut TestApp, script: String| {
+        let change = Command::SetScript { step: 0, script };
+        command::run(app.app.world_mut(), change).unwrap();
+    };
+    set(&mut app, BOX.replace("0.5", "0.5 +"));
+    assert!(failure(&mut app).contains("has an error"));
+    assert!(!app.shows(SOLID));
+    set(&mut app, BOX.to_string());
+    assert_eq!(wait(&mut app), (MadeOf::Faces(6), vec![]));
+}
+
+/// The tools and legends for the walls are only there in the mode for the field. The preview of the
+/// field stays as it was set, for the pictures of an agent.
+#[tag(export)]
+#[test]
+fn the_plain_model_stands_in_until_the_work_is_done() {
+    let mut app = solid_of(EGG);
+    app.app.world_mut().insert_resource(PreviewView::ThinWalls);
+    app.run_until(|app| app.shows("Looking for faces…"));
+    app.frame();
+    let drawn = |app: &mut TestApp| {
+        let world = app.app.world_mut();
+        let mut drawn = world.query::<(
+            &MeshMaterial3d<RaymarchMaterial>,
+            &ViewVisibility,
+            Option<&RenderLayers>,
+            Has<RaymarchRenderTarget>,
+        )>();
+        let materials = world.resource::<Assets<RaymarchMaterial>>();
+        let window = RenderLayers::default();
+        let views = drawn.iter(world).map(|(material, seen, layers, is_field)| {
+            let in_window = seen.get() && layers.is_none_or(|on| on.intersects(&window));
+            let view = materials.get(material).unwrap().extension.view;
+            (is_field, in_window, view)
+        });
+        let mut views: Vec<_> = views.collect();
+        views.sort_by_key(|(is_field, ..)| !is_field);
+        views
+    };
+    let field = (true, false, PreviewView::ThinWalls);
+    let stand_in = (false, true, PreviewView::Shaded);
+    assert_eq!(drawn(&mut app), [field, stand_in]);
+    wait(&mut app);
+    assert_eq!(drawn(&mut app), [field]);
+
+    // Nothing takes the place of a solid that cannot be made.
+    add_script(&mut app, FULL);
+    failure(&mut app);
+    app.settle();
+    assert_eq!(drawn(&mut app), [field]);
 }
 
 /// The work on the egg is under way when the box takes its place.
@@ -129,7 +226,13 @@ fn the_mesh_and_the_solid_do_not_mix() {
     };
     app.run_until(|app| progress(app).is_some());
     assert!(matches!(progress(&app), Some(MadeOf::Triangles(_))));
-    assert!(app.app.world().resource::<MeshTools>().problems.is_none());
+    assert!(
+        app.app
+            .world()
+            .resource::<ExportedTools>()
+            .problems
+            .is_none()
+    );
 
     app.enter(Icon::Solid);
     wait(&mut app);
@@ -141,23 +244,12 @@ fn the_mesh_and_the_solid_do_not_mix() {
 #[tag(export)]
 #[test]
 fn a_model_that_cannot_have_a_solid_says_why() {
-    let why = |app: &mut TestApp| {
-        let mut why = None;
-        app.run_until(|app| {
-            let view = app.app.world().resource::<ExportedView>();
-            matches!(view.progress(), Progress::Failed(_))
-        });
-        if let Progress::Failed(error) = app.app.world().resource::<ExportedView>().progress() {
-            why = Some(error.to_string());
-        }
-        why.unwrap()
-    };
-    let mut app = solid_of("fn sdf(p: vec3<f32>, d: f32) -> f32 { return -1.0; }");
-    assert!(why(&mut app).contains("no surface"));
+    let mut app = solid_of(FULL);
+    assert!(failure(&mut app).contains("no surface"));
 
     let first = Some(First::File(cow()));
     let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
     app.run_until(|app| app.shows(Icon::Solid.glyph()));
     app.enter(Icon::Solid);
-    assert!(why(&mut app).contains("imported mesh"));
+    assert!(failure(&mut app).contains("imported mesh"));
 }

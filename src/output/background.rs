@@ -142,12 +142,11 @@ impl<T: Send + 'static> Background<Result<T, UserError>> {
         use_solid: impl FnOnce(Examined) -> Used + Send + Sync + 'static,
     ) -> Result<Self, UserError> {
         Self::with_result(world, Some(ExactFor::Solid), |read| async move {
-            let exact = (read.exact.as_ref()).expect("it was asked for with the field");
-            let examined = solid::examine(exact, &read.field).await;
+            let exact = read.exact.expect("it was asked for with the field");
+            let examined = solid::examine(&exact, read.field).await;
             let examined = examined.map_err(|error| {
                 UserError::new(format!("The solid could not be made: {error}."))
             })?;
-            drop(read);
             if examined.mesh.is_empty() {
                 return Err(no_surface());
             }
@@ -176,5 +175,5 @@ impl<T: Send + 'static> Background<Result<T, UserError>> {
 }
 
 fn no_surface() -> UserError {
-    UserError::new("Nothing to export: the result has no surface.")
+    UserError::new("The result has no surface.")
 }

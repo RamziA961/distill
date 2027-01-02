@@ -7,16 +7,6 @@ use distill_core::{MeshCheck, TriangleMesh};
 
 use super::{Kind, Problem, corners};
 
-/// The kinds of problems that a mesh can have.
-const KINDS: [Kind; 6] = [
-    Kind::Hole,
-    Kind::Crowded,
-    Kind::Turned,
-    Kind::Crossing,
-    Kind::Fold,
-    Kind::Sliver,
-];
-
 /// Everything that `check` found in `mesh`, by kind. Each kind is there, with its largest first.
 pub fn find(mesh: &TriangleMesh, check: &MeshCheck) -> Vec<(Kind, Vec<Problem>)> {
     let edges = [&check.open_edges, &check.crowded_edges, &check.turned_edges];
@@ -29,7 +19,7 @@ pub fn find(mesh: &TriangleMesh, check: &MeshCheck) -> Vec<(Kind, Vec<Problem>)>
                 edge.iter().map(|vertex| around[vertex]).sum(),
             )
         };
-        edges.iter().map(problem).collect()
+        edges.iter().map(problem).collect::<Vec<_>>()
     };
     let of_triangles = |triangles: &[u32]| {
         let triangles = triangles.iter().map(|&at| mesh.triangle(at as usize));
@@ -39,25 +29,19 @@ pub fn find(mesh: &TriangleMesh, check: &MeshCheck) -> Vec<(Kind, Vec<Problem>)>
         Problem::new(corners, triangles.iter().map(|t| t.area_normal()).sum())
     };
     let of_pairs = |pairs: &[[u32; 2]]| pairs.iter().map(|two| of_triangles(two)).collect();
-    (KINDS.into_iter())
-        .map(|kind| {
-            let mut problems: Vec<Problem> = match kind {
-                Kind::Hole => of_edges(&check.open_edges),
-                Kind::Crowded => of_edges(&check.crowded_edges),
-                Kind::Turned => of_edges(&check.turned_edges),
-                Kind::Crossing => of_pairs(&check.crossings),
-                Kind::Fold => of_pairs(&check.folds),
-                Kind::Sliver => check
-                    .slivers
-                    .iter()
-                    .map(|&one| of_triangles(&[one]))
-                    .collect(),
-                Kind::InSolid(_) => Vec::new(),
-            };
-            problems.sort_by(|a, b| b.size.total_cmp(&a.size));
-            (kind, problems)
-        })
-        .collect()
+    let slivers = check.slivers.iter().map(|&one| of_triangles(&[one]));
+    let mut found = vec![
+        (Kind::Hole, of_edges(&check.open_edges)),
+        (Kind::Crowded, of_edges(&check.crowded_edges)),
+        (Kind::Turned, of_edges(&check.turned_edges)),
+        (Kind::Crossing, of_pairs(&check.crossings)),
+        (Kind::Fold, of_pairs(&check.folds)),
+        (Kind::Sliver, slivers.collect()),
+    ];
+    for (_, problems) in &mut found {
+        problems.sort_by(|a: &Problem, b| b.size.total_cmp(&a.size));
+    }
+    found
 }
 
 /// The way that the surface of `mesh` faces around each vertex of `edges`, longer for larger

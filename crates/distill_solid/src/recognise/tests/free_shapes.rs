@@ -21,6 +21,14 @@ fn a_soft_seam_is_left_over_and_the_rest_is_found() {
     assert!(left[0].point.truncate().distance(glam::DVec2::splat(-5.5)) < 1.0);
     assert_eq!(left[0].cause, Cause::SoftSeam);
     assert_eq!(kinds(&faces), [8, 0, 0, 0, 0]);
+    // Its triangles are all those without a face.
+    let mut triangles = left[0].triangles.clone();
+    triangles.sort_unstable();
+    let without: Vec<u32> = (0..)
+        .zip(faces.of_triangles())
+        .filter_map(|(triangle, face)| face.is_none().then_some(triangle))
+        .collect();
+    assert_eq!(triangles, without);
 }
 
 #[test]

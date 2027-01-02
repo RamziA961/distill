@@ -39,9 +39,9 @@ pub(super) fn draw_legends(
                 totals_legend(ui, &shown.totals, shown.lengths());
             }
             Mode::Mesh | Mode::Solid => {
-                let mut tools = shown.mesh_tools.clone();
+                let mut tools = shown.exported_tools.clone();
                 exported::legend(ui, &shown.exported, &mut tools, shown.lengths());
-                shown.mesh_tools.set_if_neq(tools);
+                shown.exported_tools.set_if_neq(tools);
             }
             Mode::Source => {}
         });

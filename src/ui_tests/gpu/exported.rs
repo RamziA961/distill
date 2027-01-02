@@ -3,7 +3,7 @@
 use super::*;
 use crate::view::{
     camera::orbit::OrbitCamera,
-    exported_view::{ExportedView, Kind, MeshTools, Progress},
+    exported_view::{ExportedTools, ExportedView, Kind, Progress},
     mode::Mode,
 };
 
@@ -27,7 +27,7 @@ fn view(app: &TestApp) -> &ExportedView {
 
 /// Whether the edges around holes are marked.
 fn is_marked(app: &TestApp) -> bool {
-    let tools = app.app.world().resource::<MeshTools>();
+    let tools = app.app.world().resource::<ExportedTools>();
     (tools.problems.as_ref()).is_some_and(|marking| marking.has(Kind::Hole))
 }
 
@@ -152,7 +152,7 @@ fn the_camera_goes_back_to_the_only_problem() {
     let mut app = unsound();
     app.click(Icon::Problems.glyph());
     let look = |app: &mut TestApp| {
-        let mut tools = app.app.world_mut().resource_mut::<MeshTools>();
+        let mut tools = app.app.world_mut().resource_mut::<ExportedTools>();
         let marking = tools.problems.as_mut().unwrap();
         marking.look_at_next(Kind::Hole, 1, true);
         app.frame();

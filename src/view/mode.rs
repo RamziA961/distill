@@ -32,7 +32,7 @@ pub enum Mode {
     Source,
 }
 
-/// Whether the window shows the field. This is a condition for everything that works on the field
+/// Whether the mode for the field is on. This is a condition for everything that works on the field
 /// in the view.
 pub fn in_field_mode(mode: Res<Mode>) -> bool {
     *mode == Mode::Field
@@ -123,8 +123,8 @@ type FieldParts = Or<(
     With<SectionPlane>,
 )>;
 
-/// Takes the field out of the window once another mode has something to show in its place. Until then,
-/// the field stays, so that the view is not empty while a mesh is made. A render can always draw it.
+/// Takes the field out of the window once another mode has something to show in its place, so that the
+/// view is not empty for a moment in between. A render can always draw it.
 fn hide_field(
     mut commands: Commands,
     mode: Res<Mode>,
@@ -153,7 +153,7 @@ fn let_go_of_pointer(mut taken: ResMut<ViewPointerTaken>) {
 mod tests {
     use super::*;
 
-    /// Someone who waits for a mesh still sees the part.
+    /// The view is never empty for a moment.
     #[test]
     fn the_field_stays_until_there_is_something_in_its_place() {
         let mut app = App::new();

@@ -118,6 +118,23 @@ impl Kind {
         }
     }
 
+    /// What is wrong at each of them, in a few words.
+    pub fn meaning(self) -> &'static str {
+        match self {
+            Self::TooSmall => "Places that are too small or narrow to tell what shape they have",
+            Self::SoftSeam => "Places where two shapes melt into each other",
+            Self::FreeShape => "Places that are neither flat nor round",
+            Self::Empty => "Models with nothing in them",
+            Self::Open => "Places where it is not clear which side of the surface is the inside",
+            Self::Corner => "Corners where the faces around them do not meet in one point",
+            Self::Edge => "Edges where the two faces beside them do not meet along one curve",
+            Self::Crossing => "Places where two edges of the same face cross",
+            Self::Off => "Faces that do not lie where the surface of the model is",
+            Self::Unclear => "Places where the model gives no distance",
+            Self::Missing => "Details of the model that no face was found for",
+        }
+    }
+
     /// What usually solves them.
     pub fn help(self) -> &'static str {
         match self {

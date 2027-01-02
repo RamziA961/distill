@@ -1,4 +1,5 @@
-//! Makes an exact mesh of a finished model, with sharp edges, if all its steps allow that.
+//! Gets the exact surface of a finished model, and a mesh of it with sharp edges, if all its steps
+//! allow that.
 
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use distill_script::{Script, ScriptValues};
 
 use crate::{FieldSource, SdfData, steps::StepProgram};
 
-/// Why there is no exact mesh of a model. Steps are counted from 0, and those that are switched off
+/// Why there is no exact surface of a model. Steps are counted from 0, and those that are switched off
 /// count too.
 #[derive(Debug, thiserror::Error)]
 pub enum NotExact {
@@ -24,7 +25,7 @@ pub enum NotExact {
     Read(#[from] ReadbackError),
 }
 
-/// Makes the exact mesh of a model as it was when [`SdfData::exact_mesher`] returned this. The model
+/// Knows the exact surface of a model, and makes a mesh of it, as it was when [`SdfData::exact_mesher`] returned this. The model
 /// can change in the meantime, and the work can be done on any thread.
 pub struct ExactMesher {
     steps: Vec<(Arc<Script>, ScriptValues)>,
@@ -36,7 +37,7 @@ pub struct ExactMesher {
 }
 
 impl SdfData {
-    /// What makes the exact mesh of this model, which starts from `source`. If one of the steps
+    /// What knows the exact surface of this model, which starts from `source`. If one of the steps
     /// prevents that, this says which.
     pub fn exact_mesher(
         &self,

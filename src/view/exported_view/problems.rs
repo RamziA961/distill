@@ -27,6 +27,12 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Whether these are marked before the user chooses. Whatever is in the way of a solid is, because
+    /// that is what someone wants to know who looks for one.
+    pub(super) fn is_marked_at_first(self) -> bool {
+        matches!(self, Self::InSolid(_))
+    }
+
     /// Its colour in the view, as linear red, green and blue.
     pub fn color(self) -> [f32; 3] {
         match self {

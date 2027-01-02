@@ -39,9 +39,10 @@ picture.
 
 Each is a mode with tools of its own, because a tool for a field, such as the section, means
 nothing for triangles. `Mode` says which one is on. The toolbar only has the tools of that
-mode, and whatever works on the field in the view stops in the other modes. The field stays
-in the view until the mode has something to show in its place, as a large mesh takes a
-while.
+mode, and whatever works on the field in the view stops in the other modes. While a mesh or
+solid is being made, a plain copy of the field stands in for it, without the section or
+another view, because their controls are not there. The preview itself stays as it is, as an
+agent can ask for a picture of it at any time.
 
 Both meshes are drawn in the same way, so that their triangles can be compared. Each
 triangle has one shade, and the light is always at the camera. The shader of the mesh also

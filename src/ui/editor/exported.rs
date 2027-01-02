@@ -14,7 +14,7 @@ use crate::{
         export_panel::edges_name,
         theme::{self, Icon},
     },
-    view::exported_view::{ExportedView, Found, Kind, MadeOf, Marking, MeshTools, Progress},
+    view::exported_view::{ExportedTools, ExportedView, Found, Kind, MadeOf, Marking, Progress},
 };
 
 /// The width of the list of problems, and of the reason why there is nothing to show, in logical
@@ -46,15 +46,12 @@ fn words(kind: Kind) -> (&'static str, &'static str) {
             "Slivers",
             "Triangles that are hardly more than a line, which are mostly harmless",
         ),
-        Kind::InSolid(kind) => (
-            kind.name(),
-            "Places that CAD programs could not get a face for",
-        ),
+        Kind::InSolid(kind) => (kind.name(), kind.meaning()),
     }
 }
 
 /// Draws the tools for the mesh.
-pub(super) fn tools(ui: &mut egui::Ui, tools: &mut MeshTools, edges: &mut bool) {
+pub(super) fn tools(ui: &mut egui::Ui, tools: &mut ExportedTools, edges: &mut bool) {
     for (sharp, hint) in [
         (false, "Made from the voxels"),
         (true, "Made from the scripts themselves"),
@@ -79,7 +76,7 @@ pub(super) fn tools(ui: &mut egui::Ui, tools: &mut MeshTools, edges: &mut bool) 
 pub(super) fn legend(
     ui: &mut egui::Ui,
     view: &ExportedView,
-    tools: &mut MeshTools,
+    tools: &mut ExportedTools,
     lengths: Lengths,
 ) {
     match view.progress() {
