@@ -50,10 +50,8 @@ impl MeshCheck {
     /// Checks `mesh`. In a browser, this pauses so that the page can draw.
     pub async fn of(mesh: &TriangleMesh) -> Self {
         let count = mesh.triangles.len() as u32;
-        let (parts, facing) = parallel::both(
-            || parts(mesh),
-            || parallel::each(count, |triangle| Facing::of(mesh, triangle)),
-        );
+        let facing = async { parallel::each(count, |triangle| Facing::of(mesh, triangle)) };
+        let (parts, facing) = parallel::both_with_pauses(|| parts(mesh), facing).await;
         parallel::pause().await;
         let (of_neighbours, crossings) =
             parallel::both_with_pauses(|| Self::of_neighbours(mesh, &facing), crossings(mesh))

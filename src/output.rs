@@ -288,10 +288,7 @@ impl Copies {
         for problem in problems {
             warn!("{problem}");
         }
-        let has_solid = |read: &ReadBack| {
-            let field = Field::sparse(&read.field);
-            field.values_held().any(|value| value < 0.0)
-        };
+        let has_solid = |read: &ReadBack| Field::sparse(&read.field).has_solid();
         if !fields.iter().any(has_solid) {
             return Err(UserError::new(
                 "Nothing to export: the result has no solid in it.",

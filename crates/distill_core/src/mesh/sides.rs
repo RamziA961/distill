@@ -40,11 +40,12 @@ pub(crate) fn sides_of(
 /// their edge's first vertex belong, and only need to be sorted among those.
 pub(crate) fn sorted_sides(mesh: &TriangleMesh) -> Vec<Side> {
     let all = || sides_of(mesh, 0..mesh.triangles.len() as u32);
-    // Where the next side at each vertex goes. At first, this is after those of all vertices before.
+    // First how many sides each vertex has, and then where its next one goes.
     let mut next = vec![0; mesh.positions.len()];
     for side in all() {
         next[side.edge.0 as usize] += 1;
     }
+    // Those of a vertex come after those of all vertices before it.
     let mut before = 0;
     for next in &mut next {
         before += std::mem::replace(next, before);

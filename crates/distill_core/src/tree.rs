@@ -188,8 +188,8 @@ impl<'a> Builder<'a> {
                 self.add(right, mid, before, nodes),
             )
         };
-        let bounds;
-        (nodes[own], bounds) = joined(left, right);
+        let (node, bounds) = joined(left, right);
+        nodes[own] = node;
         ((before + own) as u32, bounds)
     }
 
@@ -210,8 +210,8 @@ impl<'a> Builder<'a> {
         let mid = first + left.len();
         let left = Box::pin(self.add_with_pauses(left, first, nodes)).await;
         let right = Box::pin(self.add_with_pauses(right, mid, nodes)).await;
-        let bounds;
-        (nodes[own], bounds) = joined(left, right);
+        let (node, bounds) = joined(left, right);
+        nodes[own] = node;
         (own as u32, bounds)
     }
 

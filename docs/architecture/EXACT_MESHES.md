@@ -80,6 +80,7 @@ flowchart LR
   The GPU gets as many points at a time as it can do in about 10 ms, because the whole
   desktop waits for each batch.
 - **A browser has only one thread, which also draws the page.** The page goes on drawing
-  while the GPU works, but not while the mesh itself is worked on. Chromium takes about 2 ms
-  to say that the GPU is done, however little it did. Scripts that ask for many points in
-  turn, like two blurs in a row, therefore take several times as long as on a desktop.
+  while the GPU works. Work on the mesh itself pauses often to let it draw, but a few parts
+  do not, so a large mesh can hold the page up for a moment. Chromium takes about 2 ms to
+  say that the GPU is done, however little it did. Scripts that ask for many points in turn,
+  like two blurs in a row, therefore take several times as long as on a desktop.

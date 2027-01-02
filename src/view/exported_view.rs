@@ -266,9 +266,11 @@ fn make(world: &mut World) {
 impl Made {
     async fn of(mesh: TriangleMesh) -> Self {
         let check = MeshCheck::of(&mesh).await;
+        let totals = Totals::of_mesh(&mesh);
+        parallel::pause().await;
         let found = Found {
             triangles: mesh.triangles.len(),
-            totals: Totals::of_mesh(&mesh),
+            totals,
             problems: problems::find(&mesh, &check),
         };
         parallel::pause().await;

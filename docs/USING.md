@@ -322,7 +322,8 @@ The mesh itself is checked as well. If it has holes, or triangles that do not fi
 or cut through each other, the note says that it is not a clean solid. The file is saved all
 the same, but a slicer or a CAD program may have to repair it. Hold the pointer over the
 note to see what was found, or choose **Mesh** in the toolbar to
-[see where](#looking-inside-and-measuring).
+[see where](#looking-inside-and-measuring). Pick the same kind of mesh there as you
+exported, **Standard** or **Sharp edges**, because each has problems of its own.
 
 The panel remembers the format and the folder until you close the app. An export waits for
 the steps to finish before it writes the file, and a note then tells you what was saved and

@@ -94,8 +94,8 @@ impl Material for MarkerMaterial {
 #[derive(Component)]
 pub(super) struct Marks(pub(super) Kind);
 
-/// The meshes to draw. Making them takes a while for a large mesh, so this is not done on the
-/// window's thread.
+/// The meshes to draw. Making them takes a while for a large mesh, so this is done in
+/// the background.
 pub(super) struct Drawing {
     surface: Mesh,
     /// The box around the surface, without which Bevy would look for it on the window's thread.

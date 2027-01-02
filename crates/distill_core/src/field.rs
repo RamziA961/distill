@@ -265,6 +265,13 @@ impl<'a> Field<'a> {
         ))
     }
 
+    /// Whether there is any solid at all. This is much quicker than looking for its [`extent`](Self::extent).
+    pub fn has_solid(&self) -> bool {
+        // Each value that a sparse field holds is that of a voxel too: the corners of its cells are
+        // voxels, and where a brick reaches past the grid, it repeats the last one.
+        self.values_held().any(|value| value < 0.0)
+    }
+
     /// The box around the part of the solid within `region`. It contains every voxel centre
     /// inside the solid. It also contains every point where the surface crosses between such a
     /// voxel and a neighbour outside, found by interpolating between the two. The result is

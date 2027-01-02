@@ -16,8 +16,8 @@ use super::{
 use crate::{error::UserError, files::Writer};
 
 /// Work on the result that goes on by itself and ends with a `T`, as long as [`Self::advance`] is
-/// called in each frame. It never waits for the GPU, and does the rest on another thread. Dropping it
-/// stops it.
+/// called in each frame. It never waits for the GPU, and does the rest on another thread. In a browser,
+/// which has only one, it pauses so that the page can draw. Dropping it stops it.
 pub struct Background<T>(Stage<T>);
 
 enum Stage<T> {
@@ -113,7 +113,7 @@ impl Background<Finished> {
 
 impl<T: Send + 'static> Background<Result<T, UserError>> {
     /// Starts to make the mesh that an export would write, in model units, with `sharp_edges` or
-    /// not. Nothing is written: `use_mesh` gets the mesh, on the other thread.
+    /// not. Nothing is written: `use_mesh` gets the mesh, and can go on working in the background.
     pub fn mesh<Used: ConditionalSendFuture<Output = T> + 'static>(
         world: &mut World,
         sharp_edges: bool,

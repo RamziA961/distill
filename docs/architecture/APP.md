@@ -94,8 +94,9 @@ Three rules keep the window easy to learn:
 - **Slices** are PNGs, one for each layer of the grid, in one zip. The command line and the
   control server can also write them as separate files, so that an agent can look at them.
 - **Exports from the Export panel and from agents go on in the background.** The window
-  keeps drawing, and the files are made on another thread. Only the command line waits for
-  them. Files that are being written are finished before distill closes, but a mesh with
+  keeps drawing, because the files are made on another thread. In a browser, which has only
+  one, the work pauses often enough for the page to draw. Only the command line waits for
+  exports. Files that are being written are finished before distill closes, but a mesh with
   sharp edges that is still being made is not, because it can take very long.
 - **Measuring** works on a copy of the field, not on a mesh. It can also describe the
   overall shape, which tells an agent much of what a picture would.

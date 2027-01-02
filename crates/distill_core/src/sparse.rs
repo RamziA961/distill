@@ -685,6 +685,34 @@ mod tests {
         assert!(sparse.ray(Vec3::splat(-5.0), Vec3::ONE).is_empty());
     }
 
+    /// A sparse field holds more values than it has voxels near the surface. None of them may be solid
+    /// unless a voxel is, also where the last cells reach past the grid.
+    #[test]
+    fn a_field_has_solid_only_if_one_of_its_voxels_is_in_it() {
+        let grid = SdfGrid::fit(&Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0)), 43, 0).unwrap();
+        assert!(!(grid.resolution % BRICK).cmpeq(UVec3::ZERO).any());
+        let last = grid.voxel_center(grid.resolution - 1);
+        let ball = |at: Vec3, voxels: f32| move |p: Vec3| p.distance(at) - voxels * grid.voxel_size;
+        for (name, values, expected) in [
+            ("a ball", values(&grid, ball(Vec3::ZERO, 9.0)), true),
+            ("the last voxel", values(&grid, ball(last, 0.5)), true),
+            (
+                "just past the last voxel",
+                values(&grid, ball(last + grid.voxel_size, 1.5)),
+                false,
+            ),
+            ("everything", values(&grid, |_| -1.0), true),
+            ("nothing", values(&grid, |_| 1.0), false),
+        ] {
+            let dense = Field::new(grid, &values).unwrap();
+            let sparse = SparseField::from_dense(&dense);
+            for field in [dense, Field::sparse(&sparse)] {
+                assert_eq!(field.has_solid(), expected, "{name}");
+                assert_eq!(field.extent(&grid.bounds()).is_some(), expected, "{name}");
+            }
+        }
+    }
+
     #[test]
     fn a_field_is_made_of_parts_only_if_they_fit() {
         let grid = grid();
