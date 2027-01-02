@@ -15,7 +15,7 @@ use distill_core::Triangle;
 
 use crate::view::mode::ShowMode;
 
-/// Whether the edges of the triangles are drawn, in every mode that shows a mesh.
+/// Whether the edges of the triangles are drawn, in every mode that shows a mesh for its own sake.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShowEdges(pub bool);
 
@@ -30,6 +30,11 @@ impl Plugin for TrianglesPlugin {
             .add_systems(PostUpdate, show_edges.after(ShowMode));
     }
 }
+
+/// Keeps the edges of this mesh's triangles out of the view, whatever [`ShowEdges`] says. This is for a
+/// mesh that stands for something else, whose triangles mean nothing.
+#[derive(Component)]
+pub(super) struct WithoutEdges;
 
 /// Draws the triangles of a mesh and their edges. The mesh has no indices: the three corners of each
 /// triangle follow each other.
@@ -92,7 +97,7 @@ pub(super) fn usual_edge(triangles: impl Iterator<Item = Triangle>) -> f32 {
 
 fn show_edges(
     show: Res<ShowEdges>,
-    meshes: Query<&MeshMaterial3d<TriangleMaterial>>,
+    meshes: Query<&MeshMaterial3d<TriangleMaterial>, Without<WithoutEdges>>,
     mut materials: ResMut<Assets<TriangleMaterial>>,
 ) {
     let edges = f32::from(u8::from(show.0));

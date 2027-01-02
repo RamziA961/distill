@@ -1,8 +1,8 @@
-//! What the editor shows in the mode for the exported mesh: its tools in the toolbar, and in the
-//! corner of the view the number of triangles and a list of what is wrong with them.
+//! What the editor shows in the modes for the exported mesh and for the solid: the tools for the mesh
+//! in the toolbar, and in the corner of the view how many triangles or faces there are, with a list
+//! of what is wrong.
 
 use bevy_egui::egui;
-use strum::IntoEnumIterator;
 
 use super::{
     legends::{size_and_volume, swatch},
@@ -14,10 +14,11 @@ use crate::{
         export_panel::edges_name,
         theme::{self, Icon},
     },
-    view::exported_view::{ExportedView, Found, Kind, Marking, MeshTools, Progress},
+    view::exported_view::{ExportedView, Found, Kind, MadeOf, Marking, MeshTools, Progress},
 };
 
-/// The width of the list of problems, and of the reason why there is no mesh, in logical pixels.
+/// The width of the list of problems, and of the reason why there is nothing to show, in logical
+/// pixels.
 const WIDTH: f32 = 250.0;
 
 /// What the problems of this kind are called, and what that means.
@@ -45,6 +46,10 @@ fn words(kind: Kind) -> (&'static str, &'static str) {
             "Slivers",
             "Triangles that are hardly more than a line, which are mostly harmless",
         ),
+        Kind::InSolid(kind) => (
+            kind.name(),
+            "Places that CAD programs could not get a face for",
+        ),
     }
 }
 
@@ -69,8 +74,8 @@ pub(super) fn tools(ui: &mut egui::Ui, tools: &mut MeshTools, edges: &mut bool) 
     }
 }
 
-/// Says how many triangles the mesh has, its size and its volume, or why there is no mesh. If the
-/// tool for it is on, also lists the problems.
+/// Says how many triangles or faces there are, and the size and volume, or why there is nothing to
+/// show. Lists the problems, which for a mesh has to be asked for.
 pub(super) fn legend(
     ui: &mut egui::Ui,
     view: &ExportedView,
@@ -88,8 +93,17 @@ pub(super) fn legend(
             if let Some(marking) = &mut tools.problems {
                 problems(ui, found, marking);
             }
-            let text = format!("{} triangles", grouped(found.triangles));
-            theme::over_view(ui, text, false, "How many triangles an export writes");
+            let (text, hint) = match found.made_of {
+                MadeOf::Triangles(count) => (
+                    format!("{} triangles", grouped(count)),
+                    "How many triangles an export writes",
+                ),
+                MadeOf::Faces(count) => (
+                    format!("{} faces", grouped(count)),
+                    "How many flat and round faces were found",
+                ),
+            };
+            theme::over_view(ui, text, false, hint);
             size_and_volume(ui, found.totals, false, lengths);
         }
     }
@@ -100,23 +114,47 @@ pub(super) fn legend(
 fn problems(ui: &mut egui::Ui, found: &Found, marking: &mut Marking) {
     egui::Frame::window(ui.style()).show(ui, |ui| {
         ui.set_width(WIDTH);
-        for kind in Kind::iter() {
+        if let MadeOf::Faces(_) = found.made_of {
+            solid_verdict(ui, found.problems().next().is_none());
+        }
+        for (kind, count) in found.problems() {
             ui.horizontal(|ui| {
                 ui.set_height(theme::ROW_HEIGHT);
-                match found.count(kind) {
+                match count {
                     0 => absent(ui, kind),
                     count => present(ui, kind, count, marking),
                 }
             });
+            if let Kind::InSolid(kind) = kind {
+                ui.add(egui::Label::new(egui::RichText::new(kind.help()).weak()).wrap());
+            }
         }
     });
+}
+
+/// Says whether the model can become a solid. If it cannot, the list of what is in the way follows.
+fn solid_verdict(ui: &mut egui::Ui, is_solid: bool) {
+    if is_solid {
+        ui.horizontal(|ui| {
+            done_mark(ui);
+            ui.add(egui::Label::new("A solid with true faces").selectable(false))
+                .on_hover_text("Nothing is in the way, and the faces are the same as the model");
+        });
+    } else {
+        ui.add(egui::Label::new("Not a solid yet, because of:").selectable(false))
+            .on_hover_text("More can turn up once these are solved");
+    }
+}
+
+fn done_mark(ui: &mut egui::Ui) {
+    let done = egui::RichText::new(Icon::Done.glyph()).color(theme::SUCCESS.color);
+    ui.add(egui::Label::new(done).selectable(false));
 }
 
 /// The row of a kind of problem that the mesh does not have.
 fn absent(ui: &mut egui::Ui, kind: Kind) {
     let (name, hint) = words(kind);
-    let done = egui::RichText::new(Icon::Done.glyph()).color(theme::SUCCESS.color);
-    ui.add(egui::Label::new(done).selectable(false));
+    done_mark(ui);
     let name = egui::RichText::new(name).weak();
     ui.add(egui::Label::new(name).selectable(false))
         .on_hover_text(hint);

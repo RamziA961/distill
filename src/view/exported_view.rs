@@ -1,10 +1,11 @@
-//! The mesh that an export would write, drawn in place of the field, with everything that is wrong
-//! with it marked. It shows what someone gets before they export it, and where it may need a repair.
+//! What an export would write, drawn in place of the field, with everything that is wrong with it
+//! marked. It shows what someone gets before they export it. There is a mode for the mesh, which may
+//! need a repair, and one for the solid that CAD programs need, which a model cannot always become.
 //!
-//! The mesh is made by the same code as an export, in the background, and made again whenever the
-//! result changes in this mode.
+//! Either is made by the same code as an export, in the background, and made again whenever the
+//! result changes in its mode.
 
-use std::{collections::HashMap, ops::ControlFlow};
+use std::ops::ControlFlow;
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_bevy::{FieldId, SdfData, SdfPipeline};
@@ -14,7 +15,7 @@ use crate::{
     error::UserError,
     measure::Totals,
     object::settled,
-    output::Background,
+    output::{Background, Examined},
     view::{
         camera::{CameraControls, MainCamera, orbit::OrbitCamera, turn::Turn},
         mode::{Mode, ShownIn},
@@ -22,15 +23,12 @@ use crate::{
 };
 use drawing::{Drawing, MarkerMaterial, Marks};
 pub use problems::Kind;
-use problems::Problem;
+use problems::{Problem, in_mesh, in_solid};
 
 mod drawing;
 mod problems;
 
-/// How close the camera goes to a problem, as a multiple of the problem's size.
-const AWAY: f32 = 20.0;
-
-/// Makes and draws the exported mesh in its mode.
+/// Makes and draws the exported mesh and the solid in their modes.
 pub struct ExportedViewPlugin;
 
 impl Plugin for ExportedViewPlugin {
@@ -42,8 +40,8 @@ impl Plugin for ExportedViewPlugin {
             .add_systems(
                 Update,
                 (
-                    put_tools_away.run_if(resource_changed::<Mode>),
                     notice_change,
+                    put_tools_away.run_if(resource_changed::<Mode>),
                     make.run_if(resource_exists::<RenderDevice>.and_then(has_work)),
                     (
                         look_at_picked.before(CameraControls),
@@ -57,17 +55,39 @@ impl Plugin for ExportedViewPlugin {
     }
 }
 
-/// The exported mesh, and how far making it has got.
+/// The exported mesh or the solid, and how far making it has got.
 #[derive(Resource, Default)]
 pub struct ExportedView {
-    /// Whether its edges are sharp.
-    sharp_edges: bool,
+    what: What,
     stage: Stage,
+}
+
+/// What an export could write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum What {
+    Mesh { sharp_edges: bool },
+    Solid,
+}
+
+impl Default for What {
+    fn default() -> Self {
+        Self::Mesh { sharp_edges: false }
+    }
+}
+
+impl What {
+    /// The mode that shows it.
+    fn mode(self) -> Mode {
+        match self {
+            Self::Mesh { .. } => Mode::Mesh,
+            Self::Solid => Mode::Solid,
+        }
+    }
 }
 
 #[derive(Default)]
 enum Stage {
-    /// There is no mesh, or it is out of date.
+    /// It is not there, or is out of date.
     #[default]
     Wanted,
     Making(Background<Result<Made, UserError>>),
@@ -75,29 +95,42 @@ enum Stage {
     Failed(UserError),
 }
 
-/// A mesh that has been made, but is not drawn yet.
+/// What has been made, but is not drawn yet.
 struct Made {
     drawing: Drawing,
     found: Found,
 }
 
-/// What is known about the mesh.
+/// What is known about the mesh or the solid.
 pub struct Found {
-    pub triangles: usize,
-    /// The size and volume of the mesh itself.
+    pub made_of: MadeOf,
+    /// The size and volume of the mesh itself. A solid is found on a mesh, and has nearly the same.
     pub totals: Totals,
     /// The largest of each kind comes first.
-    problems: HashMap<Kind, Vec<Problem>>,
+    problems: Vec<(Kind, Vec<Problem>)>,
+}
+
+/// What something that was made consists of, and how many of these there are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MadeOf {
+    Triangles(usize),
+    Faces(usize),
 }
 
 impl Found {
-    /// How many problems of this kind there are.
-    pub fn count(&self, kind: Kind) -> usize {
-        self.problems[&kind].len()
+    /// The kinds of problems that were looked for in a mesh, or those that are in the way of a solid,
+    /// and how many there are of each.
+    pub fn problems(&self) -> impl Iterator<Item = (Kind, usize)> {
+        (self.problems.iter()).map(|(kind, problems)| (*kind, problems.len()))
+    }
+
+    fn problem(&self, Picked { kind, index }: Picked) -> Option<&Problem> {
+        let (_, problems) = self.problems.iter().find(|(other, _)| *other == kind)?;
+        problems.get(index)
     }
 }
 
-/// How far the exported mesh has got.
+/// How far the exported mesh or the solid has got.
 pub enum Progress<'a> {
     Making,
     Failed(&'a UserError),
@@ -105,12 +138,23 @@ pub enum Progress<'a> {
 }
 
 impl ExportedView {
-    /// How far the mesh has got, with what is known about it once it is there.
+    /// How far it has got, with what is known about it once it is there.
     pub fn progress(&self) -> Progress<'_> {
         match &self.stage {
             Stage::Wanted | Stage::Making(_) => Progress::Making,
             Stage::Failed(error) => Progress::Failed(error),
             Stage::Shown(found) => Progress::Done(found),
+        }
+    }
+
+    /// What is marked before the user chooses. In a solid, that is all that is in its way, because
+    /// someone who looks at it wants to know just that.
+    fn first_marking(&self) -> Option<Marking> {
+        match (&self.what, &self.stage) {
+            (What::Solid, Stage::Shown(found)) => {
+                Some(Marking::of(found.problems().map(|(kind, _)| kind)))
+            }
+            _ => None,
         }
     }
 }
@@ -124,7 +168,8 @@ pub struct MeshTools {
     pub problems: Option<Marking>,
 }
 
-/// Which problems the user has asked to see. At first, none are marked.
+/// Which problems the user has asked to see. At first, none are marked in a mesh, and all are in a
+/// solid.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marking {
     kinds: Vec<Kind>,
@@ -142,6 +187,14 @@ pub struct Picked {
 }
 
 impl Marking {
+    /// Marks the problems of all these kinds.
+    fn of(kinds: impl Iterator<Item = Kind>) -> Self {
+        Self {
+            kinds: kinds.collect(),
+            ..Self::default()
+        }
+    }
+
     /// Whether the problems of this kind are marked.
     pub fn has(&self, kind: Kind) -> bool {
         self.kinds.contains(&kind)
@@ -186,20 +239,24 @@ impl MeshTools {
     }
 }
 
-/// The entity that has everything that draws the mesh below it. This is a child of the model's
-/// entity, which is not drawn itself.
+/// The entity that has everything that draws the mesh or the solid below it. This is a child of the
+/// model's entity, which is not drawn itself.
 #[derive(Component)]
-struct ExportedMesh;
+struct Drawn;
 
-/// Nothing is marked when the mode is entered again.
-fn put_tools_away(mode: Res<Mode>, mut tools: ResMut<MeshTools>) {
-    if *mode != Mode::Mesh && tools.problems.is_some() {
-        tools.problems = None;
+/// What is marked in one mode means nothing in the next, and a mode starts afresh when it is entered
+/// again.
+fn put_tools_away(view: Res<ExportedView>, mut tools: ResMut<MeshTools>) {
+    let marking = view.first_marking();
+    if tools.problems != marking {
+        tools.problems = marking;
     }
 }
 
-/// Drops the mesh, or the work on it, once it should be made of another result or in another way.
+/// Drops what was made, or the work on it, once it should be made of another result or in another
+/// way.
 fn notice_change(
+    mode: Res<Mode>,
     mut view: ResMut<ExportedView>,
     mut tools: ResMut<MeshTools>,
     results: Query<(Entity, &SdfData)>,
@@ -209,11 +266,19 @@ fn notice_change(
     // the field that is the result, so a new result is always another field.
     let results = results.iter().next();
     let result = results.map(|(model, sdf)| (model, sdf.sdf.id(), sdf.grid));
-    if *last == result && view.sharp_edges == tools.sharp_edges {
+    let what = match *mode {
+        Mode::Mesh => What::Mesh {
+            sharp_edges: tools.sharp_edges,
+        },
+        Mode::Solid => What::Solid,
+        // What is there can still be wanted again.
+        Mode::Field | Mode::Source => view.what,
+    };
+    if *last == result && view.what == what {
         return;
     }
     *last = result;
-    view.sharp_edges = tools.sharp_edges;
+    view.what = what;
     view.stage = Stage::Wanted;
     if let Some(marking) = &mut tools.problems {
         marking.picked = None;
@@ -221,28 +286,26 @@ fn notice_change(
 }
 
 /// Whether [`make`] has anything to do.
-fn has_work(
-    mode: Res<Mode>,
-    view: Res<ExportedView>,
-    drawn: Query<(), With<ExportedMesh>>,
-) -> bool {
+fn has_work(mode: Res<Mode>, view: Res<ExportedView>, drawn: Query<(), With<Drawn>>) -> bool {
     match view.stage {
-        Stage::Wanted => *mode == Mode::Mesh || !drawn.is_empty(),
+        Stage::Wanted => *mode == view.what.mode() || !drawn.is_empty(),
         Stage::Making(_) => true,
         Stage::Shown(_) | Stage::Failed(_) => false,
     }
 }
 
-/// Makes the mesh in its mode, and draws it once it is there. Leaving the mode cancels this.
+/// Makes the mesh or the solid in its mode, and draws it once it is there. Leaving the mode cancels
+/// this.
 fn make(world: &mut World) {
-    let in_mode = *world.resource::<Mode>() == Mode::Mesh;
+    let mode = *world.resource::<Mode>();
     let mut view = world.resource_mut::<ExportedView>();
-    let sharp_edges = view.sharp_edges;
+    let what = view.what;
+    let in_mode = mode == what.mode();
     let stage = match std::mem::take(&mut view.stage) {
         Stage::Wanted => {
             clear(world);
             match in_mode && settled(world) {
-                true => match Background::mesh(world, sharp_edges, Made::of) {
+                true => match start(world, what) {
                     Ok(making) => Stage::Making(making),
                     Err(error) => Stage::Failed(error),
                 },
@@ -253,48 +316,77 @@ fn make(world: &mut World) {
         Stage::Making(making) => match making.advance(world.resource::<RenderDevice>()) {
             ControlFlow::Continue(making) => Stage::Making(making),
             ControlFlow::Break(Ok(made)) => {
-                draw(world, made.drawing);
+                draw(world, made.drawing, mode);
                 Stage::Shown(made.found)
             }
             ControlFlow::Break(Err(error)) => Stage::Failed(error),
         },
         stage => stage,
     };
-    world.resource_mut::<ExportedView>().stage = stage;
+    let is_new = matches!(stage, Stage::Shown(_));
+    let mut view = world.resource_mut::<ExportedView>();
+    view.stage = stage;
+    // This happens once for each solid, as there is nothing left to make after it.
+    if is_new && let Some(marking) = view.first_marking() {
+        world.resource_mut::<MeshTools>().problems = Some(marking);
+    }
+}
+
+fn start(world: &mut World, what: What) -> Result<Background<Result<Made, UserError>>, UserError> {
+    match what {
+        What::Mesh { sharp_edges } => Background::mesh(world, sharp_edges, Made::of_mesh),
+        What::Solid => Background::solid(world, Made::of_solid),
+    }
 }
 
 impl Made {
-    async fn of(mesh: TriangleMesh) -> Self {
+    async fn of_mesh(mesh: TriangleMesh) -> Self {
         let check = MeshCheck::of(&mesh).await;
         let totals = Totals::of_mesh(&mesh);
         parallel::pause().await;
         let found = Found {
-            triangles: mesh.triangles.len(),
+            made_of: MadeOf::Triangles(mesh.triangles.len()),
             totals,
-            problems: problems::find(&mesh, &check),
+            problems: in_mesh::find(&mesh, &check),
         };
         parallel::pause().await;
         Self {
-            drawing: Drawing::new(&mesh, &found.problems),
+            drawing: Drawing::new(&mesh, &found.problems, true),
+            found,
+        }
+    }
+
+    async fn of_solid(examined: Examined) -> Self {
+        let totals = Totals::of_mesh(&examined.mesh);
+        parallel::pause().await;
+        let found = Found {
+            made_of: MadeOf::Faces(examined.faces),
+            totals,
+            problems: in_solid::find(&examined),
+        };
+        parallel::pause().await;
+        Self {
+            drawing: Drawing::new(&examined.mesh, &found.problems, false),
             found,
         }
     }
 }
 
-/// Removes the mesh from the view.
+/// Removes what was made from the view.
 fn clear(world: &mut World) {
-    let mut drawn = world.query_filtered::<Entity, With<ExportedMesh>>();
+    let mut drawn = world.query_filtered::<Entity, With<Drawn>>();
     for entity in drawn.iter(world).collect::<Vec<_>>() {
         world.despawn(entity);
     }
 }
 
-fn draw(world: &mut World, drawing: Drawing) {
+/// Draws what was made, which is then shown in this `mode`.
+fn draw(world: &mut World, drawing: Drawing, mode: Mode) {
     let mut models = world.query_filtered::<Entity, With<SdfPipeline>>();
     let Some(model) = models.iter(world).next() else {
         return;
     };
-    let parent = (ExportedMesh, ShownIn(Mode::Mesh), Transform::default());
+    let parent = (Drawn, ShownIn(mode), Transform::default());
     let parent = world.spawn((parent, ChildOf(model))).id();
     drawing.spawn(world, parent);
 }
@@ -304,7 +396,7 @@ fn look_at_picked(
     view: Res<ExportedView>,
     tools: Res<MeshTools>,
     mut last: Local<u32>,
-    drawn: Query<&GlobalTransform, With<ExportedMesh>>,
+    drawn: Query<&GlobalTransform, With<Drawn>>,
     mut orbit: Single<&mut OrbitCamera, With<MainCamera>>,
     mut turns: MessageWriter<Turn>,
 ) {
@@ -312,16 +404,15 @@ fn look_at_picked(
     if std::mem::replace(&mut *last, looks) == looks {
         return;
     }
-    let (Stage::Shown(found), Some(Picked { kind, index })) = (&view.stage, tools.picked()) else {
+    let (Stage::Shown(found), Some(picked)) = (&view.stage, tools.picked()) else {
         return;
     };
-    let (Some(problem), Some(drawn)) = (found.problems[&kind].get(index), drawn.iter().next())
-    else {
+    let (Some(problem), Some(drawn)) = (found.problem(picked), drawn.iter().next()) else {
         return;
     };
     orbit.look_closer(
         drawn.transform_point(problem.center),
-        problem.size * drawn.scale().x * AWAY,
+        problem.from * drawn.scale().x,
     );
     if problem.outward != Vec3::ZERO {
         turns.write(Turn::From(problem.outward));

@@ -30,6 +30,8 @@ pub enum Icon {
     SourceMesh,
     /// The mesh that an export would write.
     ExportedMesh,
+    /// The solid that an export could write.
+    Solid,
     /// The edges of a mesh's triangles.
     Wireframe,
     /// What is wrong with a mesh.
@@ -102,6 +104,7 @@ impl Icon {
             Self::Field => regular::WAVES,
             Self::SourceMesh => regular::POLYGON,
             Self::ExportedMesh => regular::TRIANGLE,
+            Self::Solid => regular::NUT,
             Self::Wireframe => regular::GLOBE,
             Self::Problems => regular::BUG,
             Self::Floor => regular::GRID_FOUR,

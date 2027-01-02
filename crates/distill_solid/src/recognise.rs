@@ -54,7 +54,7 @@ pub async fn recognise<S: Distances>(
     let samples = Samples::take(Net::new(mesh, voxel), surface).await?;
     let mut draft = Draft::new(&samples);
     draft.search().await;
-    let (list, of_triangles, unrecognised) = draft.finish();
+    let (list, of_triangles, unrecognised) = draft.finish().await;
     Ok(Faces {
         net: samples.net,
         list,
@@ -87,7 +87,7 @@ pub struct Face {
 }
 
 /// A part of the model that lies on no known surface.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Place {
     /// A point on it.
     pub point: DVec3,
@@ -95,6 +95,8 @@ pub struct Place {
     pub bounds: Aabb,
     /// The area, in square model units.
     pub area: f64,
+    /// The triangles of the mesh that lie on it, by their positions in the mesh.
+    pub triangles: Vec<u32>,
     pub cause: Cause,
 }
 

@@ -48,38 +48,103 @@ pub enum Problem {
 }
 
 impl Problem {
-    /// What usually solves it. It is the same for all problems of one kind, so it only has to be
-    /// said once for them.
-    pub fn help(&self) -> &'static str {
+    /// What kind of problem it is.
+    pub fn kind(&self) -> Kind {
         match self {
             Self::NotRecognised(place) => match place.cause {
-                Cause::TooSmall => {
-                    "Use a higher resolution, or make the detail larger or remove it."
-                }
-                Cause::SoftSeam => {
-                    "Use a round fillet instead of a soft seam. If it is round already, use a \
-                     higher resolution, as its radius has to be about four voxels."
-                }
-                Cause::FreeShape => {
-                    "Only flat sides, cylinders, cones, balls and rings can be written. Use those \
-                     instead, such as a round hole for an oval one. Gear teeth, threads and \
-                     twisted shapes cannot be written."
-                }
+                Cause::TooSmall => Kind::TooSmall,
+                Cause::SoftSeam => Kind::SoftSeam,
+                Cause::FreeShape => Kind::FreeShape,
             },
+            Self::Empty => Kind::Empty,
+            Self::Open(_) => Kind::Open,
+            Self::Corner(_) => Kind::Corner,
+            Self::Edge(_) => Kind::Edge,
+            Self::Crossing(_) => Kind::Crossing,
+            Self::Off { .. } => Kind::Off,
+            Self::Unclear(_) => Kind::Unclear,
+            Self::Missing(_) => Kind::Missing,
+        }
+    }
+
+    /// Where it is, which is only unknown if there is no model at all.
+    pub fn point(&self) -> Option<DVec3> {
+        match self {
+            Self::NotRecognised(place) => Some(place.point),
+            Self::Empty => None,
+            Self::Open(point)
+            | Self::Corner(point)
+            | Self::Edge(point)
+            | Self::Crossing(point)
+            | Self::Off { point, .. }
+            | Self::Unclear(point)
+            | Self::Missing(point) => Some(*point),
+        }
+    }
+}
+
+/// A kind of [`Problem`]. All problems of one kind have the same name, and the same usually solves
+/// them, so this only has to be said once for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    TooSmall,
+    SoftSeam,
+    FreeShape,
+    Empty,
+    Open,
+    Corner,
+    Edge,
+    Crossing,
+    Off,
+    Unclear,
+    Missing,
+}
+
+impl Kind {
+    /// What several of them are called.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::TooSmall => "Tiny details",
+            Self::SoftSeam => "Soft seams",
+            Self::FreeShape => "Free shapes",
+            Self::Empty => "Empty models",
+            Self::Open => "Openings",
+            Self::Corner => "Loose corners",
+            Self::Edge => "Loose edges",
+            Self::Crossing => "Crossed edges",
+            Self::Off => "Misfit faces",
+            Self::Unclear => "Unclear places",
+            Self::Missing => "Missing faces",
+        }
+    }
+
+    /// What usually solves them.
+    pub fn help(self) -> &'static str {
+        match self {
+            Self::TooSmall => "Use a higher resolution, or make the detail larger or remove it.",
+            Self::SoftSeam => {
+                "Use a round fillet instead of a soft seam. If it is round already, use a \
+                 higher resolution, as its radius has to be about four voxels."
+            }
+            Self::FreeShape => {
+                "Only flat sides, cylinders, cones, balls and rings can be written. Use those \
+                 instead, such as a round hole for an oval one. Gear teeth, threads and \
+                 twisted shapes cannot be written."
+            }
             Self::Empty => "Add a shape.",
-            Self::Open(_) => {
+            Self::Open => {
                 "Two parts may touch there in only a point or a line. Move them apart, or further \
                  into each other."
             }
-            Self::Corner(_) | Self::Edge(_) | Self::Crossing(_) => {
+            Self::Corner | Self::Edge | Self::Crossing => {
                 "A fillet or bevel may end exactly on another edge. Make one of them a little \
                  larger or smaller. A higher resolution can also help."
             }
-            Self::Off { .. } | Self::Missing(_) => {
+            Self::Off | Self::Missing => {
                 "A detail there may be too small. Use a higher resolution, or make the detail \
                  larger or remove it."
             }
-            Self::Unclear(_) => {
+            Self::Unclear => {
                 "A script does not calculate a number there. It may divide by zero, or take the \
                  root of a negative number."
             }

@@ -103,6 +103,7 @@ flowchart TD
     bevy --> gpu["distill_gpu<br/>GPU passes"]
     bevy --> script["distill_script<br/>script language and library; no GPU"]
     app --> script
+    app --> solid
     gpu --> script
     script --> core
     solid["distill_solid<br/>faces, solids, STEP files; no GPU"] --> core
@@ -134,7 +135,7 @@ flowchart TD
 | `crates/distill_script` | The language of the steps, which needs no GPU: compiling scripts and modules, their parameters, changing values and names in their text, and the library of shaders that they import from. The GPU passes and the preview use that library too. |
 | `crates/distill_format` | The versions of the files that distill saves, and how old ones are brought up to date. |
 | `crates/distill_core` | Plain Rust: geometry, the BVH, the grid, meshing, reading and writing meshes and object files, and measuring a field. |
-| `crates/distill_solid` | Finding the flat and round faces of a model, building a solid from them, and writing it as a STEP file for CAD programs. It is a crate of its own because only this needs a library for matrices. The app does not use it yet. |
+| `crates/distill_solid` | Finding the flat and round faces of a model, building a solid from them, and writing it as a STEP file for CAD programs. It is a crate of its own because only this needs a library for matrices. The app shows what is in the way of a solid, and does not write one yet. |
 | `crates/distill_build` | What the crates' build scripts share, such as making a page of the Rust docs from each shader. It is not part of the app. |
 | `crates/distill_protocol` | The types for what the running app can be asked and what it answers, each with a JSON schema. |
 | `crates/distill_settings` | What the user can set, the defaults, and how the settings are written. Each place where they can be kept is a `SettingsPlace`: a file, or a browser's storage for the website. |

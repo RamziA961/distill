@@ -5,7 +5,7 @@ This page explains how the flat and round faces of a model are found. It is part
 
 A CAD program needs to know that a hole is a cylinder, and not thousands of triangles.
 `distill_solid` finds the planes, cylinders, cones, spheres and tori that a model is made
-of. [Solids](SOLIDS.md) are built from them. The app does not use it yet.
+of. [Solids](SOLIDS.md) are built from them.
 
 ```mermaid
 flowchart LR

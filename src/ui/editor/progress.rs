@@ -18,6 +18,9 @@ const SPINNER_SIZE: f32 = 22.0;
 /// What to tell the user while the mesh that an export would write is being made.
 pub(super) const MAKING_MESH: &str = "Making the mesh…";
 
+/// What to tell the user while the faces of a solid are being looked for.
+pub(super) const MAKING_SOLID: &str = "Looking for faces…";
+
 /// Shows a spinner in the bottom right corner of `view` while there is something to wait for, which
 /// `text` says. What is drawn may then still be from before the last change.
 pub(super) fn draw_progress(ctx: &egui::Context, view: egui::Rect, text: Option<String>) {

@@ -1,6 +1,6 @@
 //! The toolbar at the top of the 3D view, in the middle. It chooses the mode of the view, and has the
 //! tools of that mode. Those for the field are the way it is drawn, the section, the measuring tools
-//! and the light. Both meshes have a wireframe. The floor and the list of controls are there in every
+//! and the light. Both meshes have a wireframe, and the solid has no tools. The floor and the list of controls are there in every
 //! mode.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
@@ -11,6 +11,7 @@ use super::{
     exported,
     legends::section_swatches,
     measure::{Measure, Tool},
+    progress::{MAKING_MESH, MAKING_SOLID},
     size::SizeLabel,
 };
 use crate::{
@@ -25,7 +26,7 @@ use crate::{
     view::{
         exported_view::{ExportedView, MeshTools, Progress},
         lighting::CameraLight,
-        mode::{Mode, Modes},
+        mode::{Mode, Modes, OFFERS_SOLID},
         scene::{FloorSpacing, ShowFloor},
         triangles::ShowEdges,
     },
@@ -86,9 +87,14 @@ impl Shown<'_, '_> {
         Lengths::new(self.object.as_ref().and_then(|object| object.model_unit()))
     }
 
-    /// Whether the view is to show the exported mesh, which is still being made.
-    pub(super) fn waits_for_mesh(&self) -> bool {
-        *self.mode == Mode::Mesh && matches!(self.exported.progress(), Progress::Making)
+    /// What the view is waiting for, if it is to show something that is still being made.
+    pub(super) fn waits_for(&self) -> Option<&'static str> {
+        let text = match *self.mode {
+            Mode::Mesh => MAKING_MESH,
+            Mode::Solid => MAKING_SOLID,
+            Mode::Field | Mode::Source => return None,
+        };
+        matches!(self.exported.progress(), Progress::Making).then_some(text)
     }
 }
 
@@ -152,6 +158,8 @@ pub(super) fn draw_toolbar(
                             exported::tools(ui, &mut mesh_tools, &mut edges.0);
                             ui.separator();
                         }
+                        // Everything about it is in the corner of the view.
+                        Mode::Solid => {}
                         Mode::Source => {
                             wireframe_toggle(ui, &mut edges.0);
                             ui.separator();
@@ -204,6 +212,10 @@ fn mode_buttons(ui: &mut egui::Ui, mode: &mut Mode, modes: &Modes) {
     button(Mode::Field, Icon::Field, "Field: what the steps made", "");
     let hint = "Mesh: the triangles that an export writes";
     button(Mode::Mesh, Icon::ExportedMesh, hint, "No object is open.");
+    if OFFERS_SOLID {
+        let hint = "Solid: whether CAD programs can get true faces, and what is in the way";
+        button(Mode::Solid, Icon::Solid, hint, "No object is open.");
+    }
     let keys = Action::ShowSource.keys().unwrap_or_default();
     let hint = format!("Source: the mesh that the object was made from ({keys})");
     let without = "This one was not made from a mesh.";

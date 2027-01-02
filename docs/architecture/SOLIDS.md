@@ -5,7 +5,8 @@ open. It is part of the [architecture](../ARCHITECTURE.md).
 
 A solid is made of faces that end at edges, which end at corners, without any gap between
 them. STEP is the standard file for that. `distill_solid` builds the solid, compares it with
-the model, and writes the file. The app does not use it yet.
+the model, and writes the file. The app shows [what is in the way](PREVIEW.md#modes) of a
+solid, and does not write the file yet.
 
 ```mermaid
 flowchart LR

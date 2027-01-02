@@ -14,6 +14,8 @@
 
 use std::{cmp::Reverse, collections::BinaryHeap};
 
+use distill_core::parallel;
+
 use super::{Face, Place, draft::Draft};
 
 /// How far a sample at an edge can be from each of the two faces that meet there, in voxels.
@@ -26,10 +28,14 @@ const REACH: f64 = 0.5;
 /// so counting them would not say how far away they are.
 const AROUND: f64 = 1.0;
 
+/// How many samples get a face before the work can pause.
+const AT_ONCE: u32 = 1 << 12;
+
 impl Draft<'_> {
     /// The finished faces, the face of each triangle, and the places that were not recognised.
-    pub(super) fn finish(mut self) -> (Vec<Face>, Vec<Option<u32>>, Vec<Place>) {
-        self.meet_at_edges();
+    pub(super) async fn finish(mut self) -> (Vec<Face>, Vec<Option<u32>>, Vec<Place>) {
+        self.meet_at_edges().await;
+        parallel::pause().await;
         for face in &mut self.list {
             face.area = 0.0;
         }
@@ -43,19 +49,18 @@ impl Draft<'_> {
     }
 
     /// Gives each triangle its final face, and removes the faces that none has.
-    fn meet_at_edges(&mut self) {
-        let samples = 0..self.of.len() as u32;
+    async fn meet_at_edges(&mut self) {
         // What is left out of this was not recognised.
-        let allowed: Vec<Option<u32>> = (samples.clone())
-            .map(|sample| self.of[sample as usize].or_else(|| self.face_at_edge(sample)))
-            .collect();
-        let mut of: Vec<Option<u32>> = (samples.clone())
-            .map(|sample| self.of[sample as usize].filter(|own| self.is_clear(sample, *own)))
-            .collect();
+        let allowed = self
+            .faces_by(|sample| self.of[sample as usize].or_else(|| self.face_at_edge(sample)))
+            .await;
+        let mut of = self
+            .faces_by(|sample| self.of[sample as usize].filter(|own| self.is_clear(sample, *own)))
+            .await;
         let mut next = BinaryHeap::new();
-        for sample in samples {
-            if let Some(face) = of[sample as usize] {
-                next.extend(self.steps(sample, face));
+        for (sample, face) in (0..).zip(&of) {
+            if let Some(face) = face {
+                next.extend(self.steps(sample, *face));
             }
         }
         while let Some(Reverse((_, sample, face))) = next.pop() {
@@ -67,6 +72,18 @@ impl Draft<'_> {
         self.of = of;
         let keep: Vec<bool> = self.members().iter().map(|own| !own.is_empty()).collect();
         self.retain(&keep);
+    }
+
+    /// The face that `choose` gives each sample.
+    async fn faces_by(&self, choose: impl Fn(u32) -> Option<u32> + Sync) -> Vec<Option<u32>> {
+        let all = self.of.len() as u32;
+        let chosen = parallel::each_with_pauses(all.div_ceil(AT_ONCE), |some| {
+            let first = some * AT_ONCE;
+            (first..all.min(first + AT_ONCE))
+                .map(&choose)
+                .collect::<Vec<_>>()
+        });
+        chosen.await.concat()
     }
 
     /// Whether `sample` is on its `own` face, and not at the edge of another.

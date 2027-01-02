@@ -28,6 +28,7 @@ mod background;
 mod export;
 mod for_agents;
 pub mod snapshot;
+mod solid;
 mod stop;
 pub mod units;
 
@@ -37,6 +38,7 @@ pub use export::{check_mesh, not_solid};
 pub use for_agents::AgentExports;
 pub use for_agents::{AgentExportsPlugin, start_for_agent};
 use snapshot::SlicesIn;
+pub use solid::Examined;
 use stop::Stop;
 use units::MeshUnits;
 
@@ -138,8 +140,15 @@ struct Exporting {
 struct FieldCopy {
     entity: Entity,
     field: PendingSparseRead,
-    /// What makes the mesh, if its edges should be sharp.
+    /// What knows the exact surface, if the mesh should have sharp edges or the solid is wanted.
     exact: Option<ExactMesher>,
+}
+
+/// What needs the exact surface of a model, and not only its field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExactFor {
+    SharpEdges,
+    Solid,
 }
 
 /// Starts to export every computed SDF as `request` asks, without waiting for the GPU.
@@ -156,7 +165,7 @@ fn start_export(
     );
     let broken = world.run_system_cached(refuse_broken_models);
     broken.map_err(|error| UserError::new(format!("The export could not start: {error}")))??;
-    let copies = start_copies(world, sharp_edges)?;
+    let copies = start_copies(world, sharp_edges.then_some(ExactFor::SharpEdges))?;
     let object = world.get_resource::<OpenObject>();
     let exporting = Exporting {
         request,
@@ -179,16 +188,16 @@ fn refuse_broken_models(
     Ok(())
 }
 
-/// Starts to copy every computed SDF from the GPU, without waiting for it. If `sharp_edges` is set,
-/// also gets what makes a mesh with sharp edges, and fails if there can be none.
-fn start_copies(world: &mut World, sharp_edges: bool) -> Result<Copies, UserError> {
+/// Starts to copy every computed SDF from the GPU, without waiting for it. If something
+/// needs the exact surface too, also gets what knows it, and fails if the model has none.
+fn start_copies(world: &mut World, exact: Option<ExactFor>) -> Result<Copies, UserError> {
     world
-        .run_system_cached_with(copy_fields, sharp_edges)
+        .run_system_cached_with(copy_fields, exact)
         .map_err(|error| UserError::new(format!("The export could not start: {error}")))?
 }
 
 fn copy_fields(
-    In(sharp_edges): In<bool>,
+    In(wanted): In<Option<ExactFor>>,
     sdfs: Query<(Entity, &SdfData, &FieldSource, &SdfPipeline)>,
     pipelines: Res<Assets<Pipeline>>,
     device: Res<RenderDevice>,
@@ -201,12 +210,13 @@ fn copy_fields(
             problems.push(format!("{entity} is not computed yet."));
             continue;
         };
-        let exact = if sharp_edges {
-            let pipeline = pipelines.get(&pipeline.pipeline);
-            let mesher = sdf.exact_mesher(source, &device, &queue);
-            Some(mesher.map_err(|error| cannot_be_exact(&error, pipeline))?)
-        } else {
-            None
+        let exact = match wanted {
+            Some(wanted) => {
+                let pipeline = pipelines.get(&pipeline.pipeline);
+                let mesher = sdf.exact_mesher(source, &device, &queue);
+                Some(mesher.map_err(|error| cannot_be_exact(&error, pipeline, wanted))?)
+            }
+            None => None,
         };
         fields.push(FieldCopy {
             entity,
@@ -217,8 +227,8 @@ fn copy_fields(
     Ok(Copies { fields, problems })
 }
 
-/// Says why a model has no exact mesh, and names the step of its `pipeline` that prevents it.
-fn cannot_be_exact(error: &NotExact, pipeline: Option<&Pipeline>) -> UserError {
+/// Says why a model has no exact surface, and names the step of its `pipeline` that prevents it.
+fn cannot_be_exact(error: &NotExact, pipeline: Option<&Pipeline>, wanted: ExactFor) -> UserError {
     let why = match error {
         NotExact::Step { step, why } => {
             let step = match pipeline.and_then(|pipeline| pipeline.steps.get(*step)) {
@@ -229,9 +239,14 @@ fn cannot_be_exact(error: &NotExact, pipeline: Option<&Pipeline>) -> UserError {
         }
         error => error.to_string(),
     };
-    UserError::new(format!(
-        "This model cannot be exported with sharp edges: {why}. Use the standard mesh instead."
-    ))
+    UserError::new(match wanted {
+        ExactFor::SharpEdges => format!(
+            "This model cannot be exported with sharp edges: {why}. Use the standard mesh instead."
+        ),
+        ExactFor::Solid => format!(
+            "This model cannot become a solid: {why}. A solid can only be made from scripts."
+        ),
+    })
 }
 
 /// Exports as `request` asks, and waits for the GPU. This is for the command line, which has
@@ -350,7 +365,7 @@ fn cannot_write(path: &Path, error: &std::io::Error) -> UserError {
 struct ReadBack {
     entity: Entity,
     field: SparseField,
-    /// What makes the mesh, if its edges should be sharp.
+    /// What knows the exact surface, if the mesh should have sharp edges or the solid is wanted.
     exact: Option<ExactMesher>,
 }
 

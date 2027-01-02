@@ -10,7 +10,7 @@
 //! 4. [`write_step`] writes it as a STEP file.
 //!
 //! Any of them can find that a model has no such solid, and then says [what is wrong](Problem), where,
-//! and [what usually helps](Problem::help).
+//! and [what usually helps](Kind::help).
 //!
 //! ```
 //! use distill_core::{Aabb, Distances, Field, SdfGrid, exact_mesh};
@@ -76,7 +76,7 @@ mod surface;
 
 pub use build::build;
 pub use check::{Checked, check};
-pub use problem::Problem;
+pub use problem::{Kind, Problem};
 pub use recognise::{Cause, Face, Faces, Place, recognise};
 pub use solid::Solid;
 pub use step::write_step;

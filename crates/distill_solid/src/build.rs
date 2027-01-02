@@ -54,7 +54,7 @@ const MOST_MOVED: f64 = 3.0;
 /// recognised leaves nothing to build there, for example.
 pub fn build(faces: Faces) -> Result<Solid, Vec<Problem>> {
     if !faces.unrecognised().is_empty() {
-        let places = faces.unrecognised().iter().copied();
+        let places = faces.unrecognised().iter().cloned();
         return Err(places.map(Problem::NotRecognised).collect());
     }
     let net = &faces.net;

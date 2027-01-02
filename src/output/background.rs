@@ -11,7 +11,10 @@ use distill_core::{TriangleMesh, parallel};
 use distill_gpu::PendingSparseRead;
 
 use super::{
-    Copies, ExportRequest, Exported, ReadBack, export, start_copies, start_export, stop::Stop,
+    Copies, ExactFor, ExportRequest, Exported, ReadBack, export,
+    solid::{self, Examined},
+    start_copies, start_export,
+    stop::Stop,
 };
 use crate::{error::UserError, files::Writer};
 
@@ -119,24 +122,59 @@ impl<T: Send + 'static> Background<Result<T, UserError>> {
         sharp_edges: bool,
         use_mesh: impl FnOnce(TriangleMesh) -> Used + Send + Sync + 'static,
     ) -> Result<Self, UserError> {
-        let copies = start_copies(world, sharp_edges)?;
-        let make: Work<Result<T, UserError>> = Box::new(move |fields, _| {
+        let exact = sharp_edges.then_some(ExactFor::SharpEdges);
+        Self::with_result(world, exact, |read| async move {
+            let mesh = export::mesh(&read).await?;
+            // The field can be much larger than the mesh.
+            drop(read);
+            if mesh.is_empty() {
+                return Err(no_surface());
+            }
+            parallel::pause().await;
+            Ok(use_mesh(mesh).await)
+        })
+    }
+
+    /// Starts to find out whether the model can become a solid. `use_solid` gets what was found, and
+    /// can go on working in the background.
+    pub fn solid<Used: ConditionalSendFuture<Output = T> + 'static>(
+        world: &mut World,
+        use_solid: impl FnOnce(Examined) -> Used + Send + Sync + 'static,
+    ) -> Result<Self, UserError> {
+        Self::with_result(world, Some(ExactFor::Solid), |read| async move {
+            let exact = (read.exact.as_ref()).expect("it was asked for with the field");
+            let examined = solid::examine(exact, &read.field).await;
+            let examined = examined.map_err(|error| {
+                UserError::new(format!("The solid could not be made: {error}."))
+            })?;
+            drop(read);
+            if examined.mesh.is_empty() {
+                return Err(no_surface());
+            }
+            parallel::pause().await;
+            Ok(use_solid(examined).await)
+        })
+    }
+
+    /// Starts to read the result back, for `work`. This also gets what knows the exact surface, if
+    /// something needs it.
+    fn with_result<Working: ConditionalSendFuture<Output = Result<T, UserError>> + 'static>(
+        world: &mut World,
+        exact: Option<ExactFor>,
+        work: impl FnOnce(ReadBack) -> Working + Send + Sync + 'static,
+    ) -> Result<Self, UserError> {
+        let copies = start_copies(world, exact)?;
+        let work: Work<Result<T, UserError>> = Box::new(move |fields, _| {
             Box::pin(async move {
                 // Work that was dropped stops where it pauses.
                 parallel::pause().await;
-                let read = fields?.swap_remove(0);
-                let mesh = export::mesh(&read).await?;
-                // The fields can be much larger than the mesh.
-                drop(read);
-                if mesh.is_empty() {
-                    return Err(UserError::new(
-                        "Nothing to export: the result has no surface.",
-                    ));
-                }
-                parallel::pause().await;
-                Ok(use_mesh(mesh).await)
+                work(fields?.swap_remove(0)).await
             })
         });
-        Ok(Self(Stage::Reading(copies, make)))
+        Ok(Self(Stage::Reading(copies, work)))
     }
+}
+
+fn no_surface() -> UserError {
+    UserError::new("Nothing to export: the result has no surface.")
 }

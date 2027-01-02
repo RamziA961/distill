@@ -7,8 +7,7 @@
 //! to be that small: the distance only tells about the nearest surface, which can hide another one
 //! behind it in the same cube.
 
-use distill_core::{Aabb, Distances, Probe};
-use futures_lite::future::yield_now;
+use distill_core::{Aabb, Distances, Probe, parallel};
 use glam::{DVec3, IVec3, Vec3};
 
 use super::{AT_ONCE, CLOSE, cells::Cells};
@@ -54,7 +53,7 @@ pub(super) async fn surfaces<S: Distances>(
     for left in (0..=HALVINGS).rev() {
         let mut next = Vec::new();
         for some in cubes.chunks(AT_ONCE) {
-            yield_now().await;
+            parallel::pause().await;
             let distances = surface.at(some).await?;
             let corner = 0.5 * size * 3.0_f32.sqrt();
             let near: Vec<(Vec3, f32)> = (some.iter().copied().zip(distances))

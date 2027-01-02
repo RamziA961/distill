@@ -2690,6 +2690,7 @@ dependencies = [
  "distill_protocol",
  "distill_script",
  "distill_settings",
+ "distill_solid",
  "egui-phosphor",
  "image",
  "js-sys",

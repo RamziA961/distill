@@ -34,7 +34,9 @@ fn is_marked(app: &TestApp) -> bool {
 /// How many problems of this `kind` the mesh has, or `None` if there is no mesh yet.
 fn count(app: &TestApp, kind: Kind) -> Option<usize> {
     match view(app).progress() {
-        Progress::Done(found) => Some(found.count(kind)),
+        Progress::Done(found) => found
+            .problems()
+            .find_map(|(of, count)| (of == kind).then_some(count)),
         Progress::Failed(_) | Progress::Making => None,
     }
 }

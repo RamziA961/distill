@@ -77,12 +77,16 @@ impl ExactMesher {
     /// This compiles shaders and waits for the GPU, so do not run it on the thread that draws. To
     /// stop it, drop it.
     pub async fn mesh(&self, field: &SparseField) -> Result<TriangleMesh, NotExact> {
+        Ok(self.surface().await?.mesh(field).await?)
+    }
+
+    /// The exact surface, to ask for more than its mesh. This compiles shaders, and using it waits
+    /// for the GPU, as in [`Self::mesh`].
+    pub async fn surface(&self) -> Result<ExactSurface, NotExact> {
         let device = self.device.wgpu_device();
         let steps: Vec<_> = (self.steps.iter())
             .map(|(script, values)| (&**script, values))
             .collect();
-        let mut surface =
-            ExactSurface::new(device, &self.queue, &steps, &self.grid, self.blank).await?;
-        Ok(surface.mesh(field).await?)
+        Ok(ExactSurface::new(device, &self.queue, &steps, &self.grid, self.blank).await?)
     }
 }
