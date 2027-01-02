@@ -12,7 +12,7 @@ use glam::Vec3;
 use crate::{
     Triangle, TriangleMesh,
     distances::{Distances, Probe, SLOPE_REACH},
-    mesh::sides::{Side, key, sides_of},
+    mesh::sides::{Side, key, sides_of, sorted_sides},
 };
 
 /// The most times that all edges are looked at. Flipping one can make it worth flipping another.
@@ -61,8 +61,7 @@ pub(super) async fn follow_edges<S: Distances>(
     mesh: &mut TriangleMesh,
     probe: &mut Probe<'_, S>,
 ) -> Result<(), S::Error> {
-    let mut sides = sides_of(mesh, 0..mesh.triangles.len() as u32);
-    sides.sort_unstable();
+    let mut sides = sorted_sides(mesh);
     let mut joints = joints(mesh, sides.chunk_by(|one, other| one.edge == other.edge));
     for _ in 0..ROUNDS {
         let mut gains = gains(mesh, joints, probe).await?;
@@ -86,7 +85,7 @@ fn joints_around(mesh: &TriangleMesh, sides: &mut Vec<Side>, changed: &HashSet<u
     for triangle in changed {
         is_changed[*triangle as usize] = true;
     }
-    let new = sides_of(mesh, changed.iter().copied());
+    let new: Vec<Side> = sides_of(mesh, changed.iter().copied()).collect();
     sides.retain(|side| !is_changed[side.triangle as usize]);
     sides.extend(&new);
     // This sort is quick when most of the list is in order already.

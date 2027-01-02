@@ -59,7 +59,7 @@ impl Reading {
                 Ok(false) => Err(Self::Copying(pending)),
                 Ok(true) => Err(Self::Totalling(AsyncComputeTaskPool::get().spawn(
                     async move {
-                        let read = Arc::new(pending.finish()?);
+                        let read = Arc::new(pending.finish().await?);
                         let totals = Totals::of(&Field::sparse(&read));
                         Ok((read, totals))
                     },

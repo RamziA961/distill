@@ -15,6 +15,7 @@
 //! use distill_core::{Bvh, Field, SdfGrid, TriangleMesh, surface_nets};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # futures_lite::future::block_on(async {
 //! // Read a cube with sides of 2, from its corners and its faces.
 //! let cube = TriangleMesh::read_obj(
 //!     "
@@ -54,9 +55,10 @@
 //! // Measure its volume, and make a mesh of it.
 //! let field = Field::new(grid, &distances).expect("one distance per voxel");
 //! assert!((field.volume() - 8.0).abs() < 0.1);
-//! let mesh = surface_nets(&field);
+//! let mesh = surface_nets(&field).await;
 //! assert!(!mesh.is_empty());
 //! # Ok(())
+//! # })
 //! # }
 //! ```
 //!
@@ -81,7 +83,8 @@
 //!   describes it in numbers.
 //! - **Objects**: [`object`] reads and writes `.distill` files. A [`WorkBox`] takes the place of
 //!   the mesh in an object that has none.
-//! - **Threads**: [`parallel`] shares work between them, and also works in a browser.
+//! - **Threads**: [`parallel`] shares work between them. In a browser, which has none, it lets long work
+//!   pause instead, so that the page can draw.
 
 mod bvh;
 mod distances;

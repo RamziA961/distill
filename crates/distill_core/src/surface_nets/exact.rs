@@ -42,9 +42,9 @@ pub async fn exact_mesh<S: Distances>(
     surface: &mut S,
 ) -> Result<TriangleMesh, S::Error> {
     let mut probe = Probe::new(surface, field.grid.voxel_size);
-    let crossed = crossed_cells(field);
+    let crossed = crossed_cells(field).await;
     let joined = unclear::sides_with_solid(&field.grid, &crossed, &mut probe).await?;
-    let mut net = SurfaceNet::new(field, &crossed, joined);
+    let mut net = SurfaceNet::new(field, &crossed, joined).await;
     let crossings = Crossings::find(&field.grid, &net.sheets, &mut probe).await?;
     let placed = parallel::each(net.sheets.len() as u32, |sheet| {
         let sheet = sheet as usize;
@@ -59,7 +59,7 @@ pub async fn exact_mesh<S: Distances>(
         }
     });
     net.positions = probe.onto_surface(placed).await?;
-    let mut mesh = net.into_mesh();
+    let mut mesh = net.into_mesh().await;
     flips::follow_edges(&mut mesh, &mut probe).await?;
     Ok(mesh)
 }

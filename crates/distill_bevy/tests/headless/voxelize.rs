@@ -1,6 +1,6 @@
 //! Tests voxelization in the render world, and reading the result back.
 
-use bevy::prelude::*;
+use bevy::{prelude::*, tasks::block_on};
 use distill_core::surface_nets;
 
 use super::{headless_app, is_computed, matches_distance, read_back, spawn_sphere, update_until};
@@ -25,7 +25,9 @@ fn assert_sphere_sdf(world: &World, entity: Entity, center: Vec3, radius: f32) {
         );
     }
 
-    let mesh = surface_nets(&distill_core::Field::new(grid, &values).unwrap());
+    let mesh = block_on(surface_nets(
+        &distill_core::Field::new(grid, &values).unwrap(),
+    ));
     assert!(!mesh.is_empty());
     for &p in &mesh.positions {
         assert!(

@@ -5,12 +5,9 @@ use std::ops::ControlFlow;
 use bevy::{
     prelude::*,
     render::renderer::RenderDevice,
-    tasks::{
-        AsyncComputeTaskPool, BoxedFuture, Task, block_on, futures_lite::future::yield_now,
-        poll_once,
-    },
+    tasks::{AsyncComputeTaskPool, BoxedFuture, ConditionalSendFuture, Task, block_on, poll_once},
 };
-use distill_core::TriangleMesh;
+use distill_core::{TriangleMesh, parallel};
 use distill_gpu::PendingSparseRead;
 
 use super::{
@@ -19,8 +16,8 @@ use super::{
 use crate::{error::UserError, files::Writer};
 
 /// Work on the result that goes on by itself and ends with a `T`, as long as [`Self::advance`] is
-/// called in each frame. It never waits for the GPU, and does the rest on another thread. Dropping it
-/// stops it.
+/// called in each frame. It never waits for the GPU, and does the rest on another thread. In a browser,
+/// which has only one, it pauses so that the page can draw. Dropping it stops it.
 pub struct Background<T>(Stage<T>);
 
 enum Stage<T> {
@@ -50,7 +47,10 @@ impl<T: Send + 'static> Background<T> {
                 let stop = Stop::default();
                 let for_work = stop.clone();
                 let task = AsyncComputeTaskPool::get().spawn(async move {
-                    let fields = ready.and_then(|_| copies.read(PendingSparseRead::finish));
+                    let fields = match ready {
+                        Ok(_) => copies.read(PendingSparseRead::finish).await,
+                        Err(error) => Err(error),
+                    };
                     work(fields, for_work).await
                 });
                 ControlFlow::Continue(Self(Stage::Working(task, stop)))
@@ -113,17 +113,17 @@ impl Background<Finished> {
 
 impl<T: Send + 'static> Background<Result<T, UserError>> {
     /// Starts to make the mesh that an export would write, in model units, with `sharp_edges` or
-    /// not. Nothing is written: `use_mesh` gets the mesh, on the other thread.
-    pub fn mesh(
+    /// not. Nothing is written: `use_mesh` gets the mesh, and can go on working in the background.
+    pub fn mesh<Used: ConditionalSendFuture<Output = T> + 'static>(
         world: &mut World,
         sharp_edges: bool,
-        use_mesh: impl FnOnce(TriangleMesh) -> T + Send + Sync + 'static,
+        use_mesh: impl FnOnce(TriangleMesh) -> Used + Send + Sync + 'static,
     ) -> Result<Self, UserError> {
         let copies = start_copies(world, sharp_edges)?;
         let make: Work<Result<T, UserError>> = Box::new(move |fields, _| {
             Box::pin(async move {
-                // Work that was dropped stops where it yields.
-                yield_now().await;
+                // Work that was dropped stops where it pauses.
+                parallel::pause().await;
                 let read = fields?.swap_remove(0);
                 let mesh = export::mesh(&read).await?;
                 // The fields can be much larger than the mesh.
@@ -133,8 +133,8 @@ impl<T: Send + 'static> Background<Result<T, UserError>> {
                         "Nothing to export: the result has no surface.",
                     ));
                 }
-                yield_now().await;
-                Ok(use_mesh(mesh))
+                parallel::pause().await;
+                Ok(use_mesh(mesh).await)
             })
         });
         Ok(Self(Stage::Reading(copies, make)))

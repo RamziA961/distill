@@ -239,7 +239,7 @@ fn cannot_be_exact(error: &NotExact, pipeline: Option<&Pipeline>) -> UserError {
 pub fn export(world: &mut World, request: ExportRequest) -> Result<Exported, UserError> {
     let (copies, exporting) = start_export(world, request)?;
     let device = world.resource::<RenderDevice>().wgpu_device();
-    let fields = copies.read(|copy| copy.wait(device))?;
+    let fields = block_on(copies.read(async |copy| copy.wait(device)))?;
     block_on(exporting.write(fields, &mut Writer::of_user(), &Stop::default()))
 }
 
@@ -257,15 +257,15 @@ impl Copies {
 
     /// The fields, each as `read` gets it from its copy. That either waits for it, or is only used once
     /// [`Self::is_ready`] has returned true. Fails if none can be read, or if all of them are empty.
-    fn read(
+    async fn read<Read: Future<Output = Result<SparseField, ReadbackError>>>(
         self,
-        read: impl Fn(PendingSparseRead) -> Result<SparseField, ReadbackError>,
+        read: impl Fn(PendingSparseRead) -> Read,
     ) -> Result<Vec<ReadBack>, UserError> {
         let mut problems = self.problems;
         let mut fields = Vec::new();
         for copy in self.fields {
             let entity = copy.entity;
-            match read(copy.field) {
+            match read(copy.field).await {
                 Err(ReadbackError::NotWhole) => problems.push(format!(
                     "{entity}'s steps are still being run again; try once they settle."
                 )),
@@ -288,11 +288,8 @@ impl Copies {
         for problem in problems {
             warn!("{problem}");
         }
-        let empty = |field: &SparseField| {
-            let field = Field::sparse(field);
-            field.extent(&field.grid.bounds()).is_none()
-        };
-        if fields.iter().all(|read| empty(&read.field)) {
+        let has_solid = |read: &ReadBack| Field::sparse(&read.field).has_solid();
+        if !fields.iter().any(has_solid) {
             return Err(UserError::new(
                 "Nothing to export: the result has no solid in it.",
             ));

@@ -5,7 +5,7 @@ use glam::Vec3;
 use super::{
     TriangleMesh,
     crossings::crossings,
-    sides::{Side, sides_of},
+    sides::{Side, sorted_sides},
 };
 use crate::{geometry::rounding, groups::Groups, parallel};
 
@@ -47,15 +47,15 @@ pub struct MeshCheck {
 }
 
 impl MeshCheck {
-    /// Checks `mesh`.
-    pub fn of(mesh: &TriangleMesh) -> Self {
+    /// Checks `mesh`. In a browser, this pauses so that the page can draw.
+    pub async fn of(mesh: &TriangleMesh) -> Self {
         let count = mesh.triangles.len() as u32;
-        let (parts, facing) = parallel::both(
-            || parts(mesh),
-            || parallel::each(count, |triangle| Facing::of(mesh, triangle)),
-        );
+        let facing = async { parallel::each(count, |triangle| Facing::of(mesh, triangle)) };
+        let (parts, facing) = parallel::both_with_pauses(|| parts(mesh), facing).await;
+        parallel::pause().await;
         let (of_neighbours, crossings) =
-            parallel::both(|| Self::of_neighbours(mesh, &facing), || crossings(mesh));
+            parallel::both_with_pauses(|| Self::of_neighbours(mesh, &facing), crossings(mesh))
+                .await;
         Self {
             crossings,
             parts,
@@ -73,9 +73,7 @@ impl MeshCheck {
             ..Self::default()
         };
 
-        let mut sides = sides_of(mesh, 0..count);
-        sides.sort_unstable();
-        for on_edge in sides.chunk_by(|one, other| one.edge == other.edge) {
+        for on_edge in sorted_sides(mesh).chunk_by(|one, other| one.edge == other.edge) {
             let edge = on_edge[0].edge.into();
             match on_edge {
                 [_] => check.open_edges.push(edge),
@@ -150,6 +148,8 @@ fn parts(mesh: &TriangleMesh) -> usize {
 mod tests {
     use glam::Quat;
 
+    use futures_lite::future::block_on;
+
     use super::*;
 
     /// A cube from `low`, with sides of 1.
@@ -199,7 +199,7 @@ mod tests {
             parts: 2,
             ..MeshCheck::default()
         };
-        assert_eq!(MeshCheck::of(&two), fine);
+        assert_eq!(block_on(MeshCheck::of(&two)), fine);
         assert!(fine.is_solid());
     }
 
@@ -207,7 +207,7 @@ mod tests {
     fn a_missing_triangle_leaves_a_hole() {
         let mut mesh = cube(Vec3::ZERO);
         mesh.triangles.remove(0);
-        let check = MeshCheck::of(&mesh);
+        let check = block_on(MeshCheck::of(&mesh));
         assert_eq!(check.open_edges, [[0, 2], [0, 3], [2, 3]]);
         assert!(!check.is_solid());
     }
@@ -216,7 +216,7 @@ mod tests {
     fn a_triangle_that_faces_inwards_is_found() {
         let mut mesh = cube(Vec3::ZERO);
         mesh.triangles[0].swap(1, 2);
-        let check = MeshCheck::of(&mesh);
+        let check = block_on(MeshCheck::of(&mesh));
         assert_eq!(check.turned_edges, [[0, 2], [0, 3], [2, 3]]);
         assert!(check.folds.is_empty() && !check.is_solid());
     }
@@ -234,7 +234,7 @@ mod tests {
         mesh.positions.extend(other.positions);
         let moved = (other.triangles.iter()).map(|triangle| triangle.map(shared));
         mesh.triangles.extend(moved);
-        let check = MeshCheck::of(&mesh);
+        let check = block_on(MeshCheck::of(&mesh));
         assert_eq!(check.crowded_edges, [[3, 7]]);
         assert_eq!(check.parts, 1);
     }
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn cubes_that_reach_into_each_other_cross() {
         for low in [[0.5, 0.6, 0.7], [0.5, 0.5, 0.5], [0.9, 0.0, 0.3]] {
-            let check = MeshCheck::of(&two_cubes(low.into(), Quat::IDENTITY));
+            let check = block_on(MeshCheck::of(&two_cubes(low.into(), Quat::IDENTITY)));
             assert!(
                 !check.crossings.is_empty() && !check.is_solid(),
                 "from {low:?}"
@@ -277,7 +277,7 @@ mod tests {
             for turns in 0..50_u8 {
                 let axis = Vec3::new(1.0, 2.0, 3.0).normalize();
                 let turn = Quat::from_axis_angle(axis, 0.13 * f32::from(turns));
-                let check = MeshCheck::of(&two_cubes(low.into(), turn));
+                let check = block_on(MeshCheck::of(&two_cubes(low.into(), turn)));
                 assert!(check.is_solid(), "from {low:?}, turn {turns}: {check:?}");
             }
         }
@@ -287,11 +287,11 @@ mod tests {
     #[test]
     fn a_surface_that_goes_back_over_itself_is_folded() {
         assert!(
-            MeshCheck::of(&strip(&[0.0, 0.5, 1.0, 1.5, 2.0, 2.5]))
+            block_on(MeshCheck::of(&strip(&[0.0, 0.5, 1.0, 1.5, 2.0, 2.5])))
                 .folds
                 .is_empty()
         );
-        let check = MeshCheck::of(&strip(&[0.0, 0.5, 1.0, 1.5, 0.8, 2.5]));
+        let check = block_on(MeshCheck::of(&strip(&[0.0, 0.5, 1.0, 1.5, 0.8, 2.5])));
         assert_eq!(check.folds, [[1, 2], [2, 3]]);
     }
 
@@ -302,7 +302,7 @@ mod tests {
         for size in [0.001, 1.0, 1000.0] {
             let mut mesh = strip(&[0.0, 0.5, 1.0, 1.5]);
             mesh.positions[1] = Vec3::new(0.5, 0.0, 0.0);
-            let check = MeshCheck::of(&mesh.scaled(size));
+            let check = block_on(MeshCheck::of(&mesh.scaled(size)));
             assert_eq!(check.slivers, [0]);
             assert!(check.folds.is_empty());
         }
@@ -315,7 +315,7 @@ mod tests {
         let folds = |away: f32| {
             let mut mesh = strip(&[0.0, 0.5, 1.0, 1.5].map(|x| away + x));
             mesh.positions[1].y = -1e-4;
-            MeshCheck::of(&mesh).folds
+            block_on(MeshCheck::of(&mesh)).folds
         };
         assert_eq!(folds(0.0), [[0, 1]]);
         assert!(folds(1000.0).is_empty());

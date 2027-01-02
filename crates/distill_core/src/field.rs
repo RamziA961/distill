@@ -134,7 +134,7 @@ impl<'a> Field<'a> {
     /// sparse fields, it is the cubes in cells with bricks. The voxels of a cube all lie in one
     /// cell's brick, and where a cell has no brick, the values that its brick would hold all
     /// have the same sign.
-    pub(crate) fn cells_that_may_cross(&self) -> Box<dyn Iterator<Item = UVec3> + '_> {
+    pub(crate) fn cells_that_may_cross(&self) -> Box<dyn Iterator<Item = UVec3> + Send + '_> {
         let cubes = self.grid.resolution.saturating_sub(UVec3::ONE);
         match self.by_cells() {
             None => Box::new(box_indices(cubes)),
@@ -263,6 +263,13 @@ impl<'a> Field<'a> {
             min - Vec2::new(across(left, -1), along(low, -1)),
             max + Vec2::new(across(right, 1), along(high, 1)),
         ))
+    }
+
+    /// Whether there is any solid at all. This is much quicker than looking for its [`extent`](Self::extent).
+    pub fn has_solid(&self) -> bool {
+        // Each value that a sparse field holds is that of a voxel too: the corners of its cells are
+        // voxels, and where a brick reaches past the grid, it repeats the last one.
+        self.values_held().any(|value| value < 0.0)
     }
 
     /// The box around the part of the solid within `region`. It contains every voxel centre

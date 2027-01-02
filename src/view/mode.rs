@@ -11,9 +11,6 @@ use distill_bevy::{GridOutline, RaymarchRenderTarget, SdfPipeline, SectionPlane}
 
 use crate::{action::Action, view::camera::pointer::ViewPointerTaken};
 
-/// Whether there is a mode for the exported mesh. It is a tool for working on distill itself.
-pub const OFFERS_MESH_MODE: bool = cfg!(feature = "distill-dev");
-
 /// The render layer that the window's camera draws. The camera of a render draws other layers,
 /// so what is removed from this one is still there for a render.
 pub(super) const WINDOW: usize = 0;
@@ -54,7 +51,7 @@ impl Modes<'_, '_> {
         match mode {
             Mode::Field => true,
             // The mesh is only made once the mode is on.
-            Mode::Mesh => OFFERS_MESH_MODE && !self.models.is_empty(),
+            Mode::Mesh => !self.models.is_empty(),
             Mode::Source => self.parts.iter().any(|part| part.0 == mode),
         }
     }

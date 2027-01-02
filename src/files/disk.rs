@@ -8,7 +8,6 @@ use std::{
 };
 
 use bevy::tasks::IoTaskPool;
-use distill_core::parallel;
 use rfd::{AsyncFileDialog, FileHandle};
 
 use super::{Mark, Picking, writer::Marking};
@@ -87,12 +86,6 @@ pub fn show_in_tab(_title: &str, _unsaved: bool) {}
 /// Where the files written to `folder` are, as text for the user.
 pub fn place(folder: &Path) -> String {
     folder.display().to_string()
-}
-
-/// Calls `item`, which may for example write a file, for each number below `count`. Returns the
-/// results in order.
-pub async fn each_while_drawing<T: Send>(count: u32, item: impl Fn(u32) -> T + Sync) -> Vec<T> {
-    parallel::each(count, item)
 }
 
 /// Creates the folder `path` if it does not exist.

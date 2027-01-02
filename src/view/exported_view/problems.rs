@@ -127,6 +127,8 @@ fn facing<'a>(
 
 #[cfg(test)]
 mod tests {
+    use bevy::tasks::block_on;
+
     use super::*;
 
     /// The problems of this kind in the mesh with these corners and triangles.
@@ -135,7 +137,7 @@ mod tests {
             positions: positions.iter().copied().map(Vec3::from).collect(),
             triangles: triangles.to_vec(),
         };
-        let mut found = find(&mesh, &MeshCheck::of(&mesh));
+        let mut found = find(&mesh, &block_on(MeshCheck::of(&mesh)));
         found.remove(&kind).unwrap()
     }
 

@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use bevy::tasks::block_on;
 use distill_core::object::SourceFile;
 
 use crate::{object::import, output::check_mesh};
@@ -14,5 +15,5 @@ pub fn check(file: &Path) -> Result<String, String> {
     let SourceFile::Mesh(mesh) = source else {
         return Err(cannot(&"it has no mesh"));
     };
-    serde_json::to_string(&check_mesh(&mesh)).map_err(|error| cannot(&error))
+    serde_json::to_string(&block_on(check_mesh(&mesh))).map_err(|error| cannot(&error))
 }

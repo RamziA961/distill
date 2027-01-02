@@ -13,7 +13,7 @@ use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage, codecs::png::PngEncode
 use super::{Exported, ReadBack, cannot_write};
 use crate::{
     error::UserError,
-    files::{self, Pack, Writer},
+    files::{Pack, Writer},
 };
 
 /// The short name for `kind` that is part of the names of slice files.
@@ -154,7 +154,7 @@ async fn write_layers(
     file: impl Fn(u32) -> String + Sync,
     slice: impl Fn(u32) -> DynamicImage + Sync,
 ) -> Result<usize, UserError> {
-    let written = files::each_while_drawing(layers, |i| {
+    let written = parallel::each_with_pauses(layers, |i| {
         let file = file(i);
         let written = into.write(writer, &file, |out| {
             let image = slice(i);
