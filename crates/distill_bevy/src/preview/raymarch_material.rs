@@ -113,7 +113,7 @@ pub fn march_steepness(measured: f32) -> f32 {
 
 /// [`SectionView`], in the form that the raymarcher reads it. The shader finds the plane in each
 /// preview's grid in the same way as [`SectionView::point`].
-#[derive(Clone, Copy, Debug, Default, ShaderType)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub struct GpuSection {
     /// The direction that the plane faces.
     direction: Vec3,

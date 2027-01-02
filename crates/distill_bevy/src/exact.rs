@@ -25,8 +25,9 @@ pub enum NotExact {
     Read(#[from] ReadbackError),
 }
 
-/// Knows the exact surface of a model, and makes a mesh of it, as it was when [`SdfData::exact_mesher`] returned this. The model
-/// can change in the meantime, and the work can be done on any thread.
+/// Knows the exact surface of a model, and makes a mesh of it. Both are as they were when
+/// [`SdfData::exact_mesher`] returned this. The model can change in the meantime, and the work can be
+/// done on any thread.
 pub struct ExactMesher {
     steps: Vec<(Arc<Script>, ScriptValues)>,
     grid: SdfGrid,

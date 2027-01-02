@@ -42,7 +42,9 @@ nothing for triangles. `Mode` says which one is on. The toolbar only has the too
 mode, and whatever works on the field in the view stops in the other modes. While a mesh or
 solid is being made, a plain copy of the field stands in for it, without the section or
 another view, because their controls are not there. The preview itself stays as it is, as an
-agent can ask for a picture of it at any time.
+agent can ask for a picture of it at any time. If there is nothing to show in the end, the
+view stays empty, so that nobody takes the field for what an export writes. That is also so
+if a step is broken, because the model is then not what the steps make.
 
 Both meshes are drawn in the same way, so that their triangles can be compared. Each
 triangle has one shade, and the light is always at the camera. The shader of the mesh also

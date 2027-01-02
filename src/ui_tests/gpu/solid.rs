@@ -1,7 +1,7 @@
 //! Tests of the mode that shows whether the model can become a solid, and what is in the way.
 
 use bevy::camera::visibility::RenderLayers;
-use distill_bevy::{PreviewView, RaymarchMaterial, RaymarchRenderTarget};
+use distill_bevy::{PreviewView, RaymarchMaterial, RaymarchRenderTarget, SectionView};
 use distill_solid::Kind::{self, FreeShape, SoftSeam, TooSmall};
 
 use super::*;
@@ -137,6 +137,27 @@ fn a_broken_step_gets_no_verdict() {
     assert_eq!(wait(&mut app), (MadeOf::Faces(6), vec![]));
 }
 
+/// The next broken step takes the place of the first, and the model stays the same.
+#[tag(export)]
+#[test]
+fn the_reason_names_a_step_that_is_still_there() {
+    let mut app = solid_of(BOX);
+    add_script(&mut app, BOX);
+    for (step, name) in ["first", "second"].into_iter().enumerate() {
+        let name = name.to_string();
+        let script = BOX.replace("0.5", "0.5 +");
+        for change in [
+            Command::RenameStep { step, name },
+            Command::SetScript { step, script },
+        ] {
+            command::run(app.app.world_mut(), change).unwrap();
+        }
+    }
+    app.run_until(|app| failure(app).contains("Step 1 (first)"));
+    command::run(app.app.world_mut(), Command::RemoveStep { step: 0 }).unwrap();
+    app.run_until(|app| failure(app).contains("Step 1 (second)"));
+}
+
 /// The tools and legends for the walls are only there in the mode for the field. The preview of the
 /// field stays as it was set, for the pictures of an agent.
 #[tag(export)]
@@ -169,10 +190,12 @@ fn the_plain_model_stands_in_until_the_work_is_done() {
     let stand_in = (false, true, PreviewView::Shaded);
     assert_eq!(drawn(&mut app), [field, stand_in]);
     // It also does so after going straight to another mode while the work goes on.
-    app.enter(Icon::ExportedMesh);
-    assert!(app.shows("Making the mesh…"));
-    assert_eq!(drawn(&mut app), [field, stand_in]);
-    app.enter(Icon::Solid);
+    // The mesh could be there soon, so each mode only gets one frame.
+    for mode in [Mode::Mesh, Mode::Solid] {
+        app.app.world_mut().insert_resource(mode);
+        app.frame();
+        assert_eq!(drawn(&mut app), [field, stand_in]);
+    }
     wait(&mut app);
     assert_eq!(drawn(&mut app), [field]);
 
@@ -181,6 +204,51 @@ fn the_plain_model_stands_in_until_the_work_is_done() {
     failure(&mut app);
     app.settle();
     assert_eq!(drawn(&mut app), [field]);
+}
+
+/// The new step writes into another field.
+#[tag(export)]
+#[test]
+fn the_plain_model_follows_a_change_during_the_work() {
+    let mut app = solid_of(EGG);
+    app.app.world_mut().insert_resource(SectionView {
+        enabled: true,
+        ..default()
+    });
+    app.run_until(|app| {
+        let mut previews = app.app.world_mut().query::<&RaymarchRenderTarget>();
+        previews.iter(app.app.world()).next().is_some()
+    });
+    app.frame();
+    // What the preview draws, and then what stands in for it.
+    let drawn = |app: &mut TestApp| {
+        let world = app.app.world_mut();
+        let mut drawn = world.query::<(
+            &Mesh3d,
+            &MeshMaterial3d<RaymarchMaterial>,
+            Has<RaymarchRenderTarget>,
+        )>();
+        let materials = world.resource::<Assets<RaymarchMaterial>>();
+        let mut drawn: Vec<_> = (drawn.iter(world))
+            .map(|(mesh, material, is_preview)| {
+                let drawn = &materials.get(material).unwrap().extension;
+                let same = (mesh.clone(), drawn.field.clone(), drawn.grid);
+                (is_preview, same, drawn.section)
+            })
+            .collect();
+        drawn.sort_by_key(|(is_preview, ..)| !is_preview);
+        let [preview, stand_in] = drawn.try_into().unwrap();
+        (preview, stand_in)
+    };
+    let (before, _) = drawn(&mut app);
+    add_script(&mut app, &EGG.replace("1.6", "1.5"));
+    app.run_until(|app| {
+        let (preview, stand_in) = drawn(app);
+        assert!(preview.1 == stand_in.1, "one is behind the other");
+        assert!(preview.2 != stand_in.2, "the section cuts both");
+        let (_, field, _) = preview.1;
+        field != before.1.1
+    });
 }
 
 /// The work on the egg is under way when the box takes its place.

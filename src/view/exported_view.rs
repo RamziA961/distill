@@ -8,13 +8,13 @@
 use std::ops::ControlFlow;
 
 use bevy::{prelude::*, render::renderer::RenderDevice};
-use distill_bevy::{FieldId, PipelineStatus, SdfData, SdfPipeline};
+use distill_bevy::{FieldId, Pipeline, PipelineStatus, PreviewSystems, SdfData, SdfPipeline};
 use distill_core::{MeshCheck, SdfGrid, TriangleMesh, parallel};
 
 use crate::{
     error::UserError,
     measure::Totals,
-    object::settled,
+    object::{refuse_broken, settled},
     output::{Background, Examined},
     view::{
         camera::{CameraControls, MainCamera, orbit::OrbitCamera, turn::Turn},
@@ -45,7 +45,7 @@ impl Plugin for ExportedViewPlugin {
                     notice_change,
                     put_tools_away.run_if(resource_changed::<Mode>),
                     make.run_if(resource_exists::<RenderDevice>.and_then(has_work)),
-                    stand_in::update,
+                    stand_in::update.after(PreviewSystems),
                     (
                         look_at_picked.before(CameraControls),
                         highlight_picked,
@@ -236,13 +236,14 @@ fn put_tools_away(mode: Res<Mode>, mut tools: ResMut<ExportedTools>) {
 }
 
 /// What the mesh or the solid is made from. If any of this changes, it has to be made again.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(PartialEq)]
 struct MadeFrom {
     model: Entity,
     field: FieldId,
     grid: SdfGrid,
-    /// The first step that is broken. Nothing is made then, and the field stays the same.
-    broken_step: Option<usize>,
+    /// Why nothing can be made, if a step is broken. The field stays the same then, but this names the
+    /// step.
+    refused: Option<UserError>,
 }
 
 /// Drops what was made, or the work on it, once it should be made of another result or in another
@@ -251,17 +252,19 @@ fn notice_change(
     mode: Res<Mode>,
     mut view: ResMut<ExportedView>,
     mut tools: ResMut<ExportedTools>,
-    results: Query<(Entity, &SdfData, &PipelineStatus)>,
+    results: Query<(Entity, &SdfData, &SdfPipeline, &PipelineStatus)>,
+    pipelines: Res<Assets<Pipeline>>,
     mut last: Local<Option<MadeFrom>>,
 ) {
     // `SdfData` also changes with the preview, which an export does not read. A run never writes to
     // the field that is the result, so a new result is always another field.
     let results = results.iter().next();
-    let result = results.map(|(model, sdf, status)| MadeFrom {
+    let result = results.map(|(model, sdf, pipeline, status)| MadeFrom {
         model,
         field: sdf.sdf.id(),
         grid: sdf.grid,
-        broken_step: status.broken().next(),
+        refused: (pipelines.get(&pipeline.pipeline))
+            .and_then(|pipeline| refuse_broken(status, &pipeline.steps).err()),
     });
     let what = match *mode {
         Mode::Mesh => What::Mesh {

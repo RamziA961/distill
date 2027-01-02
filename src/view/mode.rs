@@ -7,6 +7,7 @@ use bevy::{
     ecs::system::SystemParam,
     prelude::*,
 };
+use bevy_egui::EguiPostUpdateSet;
 use distill_bevy::{GridOutline, RaymarchRenderTarget, SdfPipeline, SectionPlane};
 
 use crate::{action::Action, view::camera::pointer::ViewPointerTaken};
@@ -63,7 +64,8 @@ impl Modes<'_, '_> {
     }
 }
 
-/// Shows what belongs to the mode in the window, and hides the rest. It runs in `PostUpdate`.
+/// Shows what belongs to the mode in the window, and hides the rest. It runs in `PostUpdate`, before
+/// the toolbar. If the user chooses another mode there, the next frame first prepares what that shows.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ShowMode;
 
@@ -83,6 +85,7 @@ impl Plugin for ModePlugin {
                 )
                     .chain()
                     .in_set(ShowMode)
+                    .before(EguiPostUpdateSet::EndPass)
                     .before(VisibilitySystems::VisibilityPropagate),
             );
     }

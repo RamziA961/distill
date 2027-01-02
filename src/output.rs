@@ -212,7 +212,7 @@ fn copy_fields(
     let mut problems = Vec::new();
     for (entity, sdf, source, pipeline) in sdfs.iter() {
         let Some(field) = sdf.start_read_back_at(FieldAt::Result, &device, &queue) else {
-            problems.push(format!("{entity} is not computed yet."));
+            problems.push("The model is not computed yet.".to_string());
             continue;
         };
         let exact = match wanted {
@@ -309,7 +309,9 @@ impl Copies {
         }
         let has_solid = |read: &ReadBack| Field::sparse(&read.field).has_solid();
         if !fields.iter().any(has_solid) {
-            return Err(UserError::new("The result is empty: none of it is solid."));
+            return Err(UserError::new(
+                "The result is empty: there is nothing inside its surface.",
+            ));
         }
         Ok(fields)
     }

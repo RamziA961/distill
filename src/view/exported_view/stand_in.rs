@@ -29,8 +29,9 @@ type Copied = (
     &'static MeshMaterial3d<RaymarchMaterial>,
 );
 
-/// Adds the copy when the work starts, keeps it up to date with the preview, and removes it once the
-/// work is done.
+/// Adds the copy when the work starts, and removes it once the work is done. Until then, it gets what
+/// the preview draws in every frame, because a run can write into a field that the preview has left.
+/// If the model itself moves, the copy follows one frame later.
 pub(super) fn update(
     mut commands: Commands,
     mode: Res<Mode>,
@@ -38,17 +39,14 @@ pub(super) fn update(
     previews: Query<Preview, (With<RaymarchRenderTarget>, Without<StandIn>)>,
     mut copies: Query<Copied, With<StandIn>>,
     mut materials: ResMut<Assets<RaymarchMaterial>>,
-    mut changes: MessageReader<AssetEvent<RaymarchMaterial>>,
 ) {
     let is_needed = *mode == view.what.mode() && matches!(view.progress(), Progress::Making);
     let Some((model, mesh, material)) = previews.iter().next().filter(|_| is_needed) else {
-        changes.clear();
         for (copy, ..) in &mut copies {
             commands.entity(copy).despawn();
         }
         return;
     };
-    let has_changed = (changes.read()).any(|change| change.is_modified(material));
     let Some(plain) = materials.get(material).map(plain) else {
         return;
     };
@@ -56,7 +54,7 @@ pub(super) fn update(
         // The user can go from one mode straight to the other.
         shown_in.0 = *mode;
         copied_mesh.set_if_neq(mesh.clone());
-        if has_changed && let Some(mut copied) = materials.get_mut(copied_material) {
+        if let Some(mut copied) = materials.get_mut(copied_material) {
             *copied = plain;
         }
         return;

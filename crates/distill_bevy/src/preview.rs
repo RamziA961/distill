@@ -27,6 +27,11 @@ pub use view::{
 /// The material that draws an SDF by raymarching it.
 pub type RaymarchMaterial = ExtendedMaterial<StandardMaterial, RaymarchMaterialExtension>;
 
+/// Makes every preview follow its model and the view, except where it is drawn, which is set once the
+/// transforms are known. It runs in `Update`.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PreviewSystems;
+
 /// Draws every computed [`crate::SdfData`] with the raymarcher.
 pub struct PreviewPlugin;
 
@@ -67,7 +72,8 @@ impl Plugin for PreviewPlugin {
                     },
                 ),
                 section_plane::update_section_planes.run_if(resource_changed::<SectionView>),
-            ),
+            )
+                .in_set(PreviewSystems),
         );
         app.add_systems(
             PostUpdate,
