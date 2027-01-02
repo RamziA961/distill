@@ -16,10 +16,7 @@ pub(super) fn pieces(solid: &Solid, face: usize) -> Vec<[DVec3; 2]> {
     (solid.faces[face].borders.iter().flatten())
         .flat_map(|stretch| {
             let curve = &solid.edges[stretch.edge].curve;
-            let count = (curve.length() / (DETAIL * solid.net.voxel))
-                .ceil()
-                .max(1.0);
-            curve.pieces(count as u32)
+            curve.short_pieces(DETAIL * solid.net.voxel)
         })
         .collect()
 }

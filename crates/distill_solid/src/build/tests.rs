@@ -1,5 +1,7 @@
 //! Builds solids from models whose distance is given by a formula.
 
+use std::f64::consts::TAU;
+
 use distill_core::{Aabb, TriangleMesh};
 use glam::{DVec3, EulerRot, Quat, Vec2, Vec3};
 
@@ -363,4 +365,35 @@ fn a_corner_that_is_on_none_of_its_faces_is_refused() {
     };
     let problems = built(distance).unwrap_err();
     assert!(matches!(problems[0], Problem::Corner(_)), "{problems:?}");
+}
+
+/// How long the lines of an outline are together, and how far any of them is from the circle around
+/// the foot of the cone, which has a radius of 11.
+fn circle_of(outline: &[[DVec3; 2]]) -> [f64; 2] {
+    let length = outline.iter().map(|[from, to]| from.distance(*to)).sum();
+    let off = (outline.iter().flatten())
+        .map(|at| {
+            (at.with_y(0.0).length() - 11.0)
+                .abs()
+                .max((at.y + 10.0).abs())
+        })
+        .fold(0.0, f64::max);
+    [length, off]
+}
+
+/// The cone has one edge, which is the circle around its foot. The mesh only has it roughly.
+#[test]
+fn the_outline_follows_the_edges() {
+    let found = faces(cone);
+    let voxel = found.net.voxel;
+    let around = TAU * 11.0;
+    let [length, off] = circle_of(&found.outline());
+    assert!((length - around).abs() < 0.2 * around, "{length}");
+    assert!(off < voxel, "{off}");
+
+    let outline = build(found).unwrap().outline();
+    let [length, off] = circle_of(&outline);
+    assert!((length - around).abs() < 1e-2 * around, "{length}");
+    assert!(off < 1e-3, "{off}");
+    assert!((outline.iter()).all(|[from, to]| from.distance(*to) <= voxel));
 }

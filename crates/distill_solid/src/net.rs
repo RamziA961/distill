@@ -43,18 +43,20 @@ impl Net {
         self.mesh.triangle(triangle).centroid().as_dvec3()
     }
 
+    /// The vertices where a side of a triangle starts and ends. `side` is its number in
+    /// [`beside`](Self::beside).
+    pub fn side(&self, triangle: usize, side: usize) -> [u32; 2] {
+        let corners = self.mesh.triangles[triangle];
+        [corners[side], corners[(side + 1) % 3]]
+    }
+
     /// A triangle at a place where the mesh is not closed, or where two triangles beside each other
     /// do not face the same way. Both have no clear inside.
     pub fn opening(&self) -> Option<usize> {
-        let triangles = &self.mesh.triangles;
-        let side = |triangle: usize, side: usize| {
-            let corners = triangles[triangle];
-            [corners[side], corners[(side + 1) % 3]]
-        };
         let is_closed = |triangle: usize, number: usize| {
             self.beside[triangle][number].is_some_and(|other| {
-                let [from, to] = side(triangle, number);
-                (0..3).any(|number| side(other as usize, number) == [to, from])
+                let [from, to] = self.side(triangle, number);
+                (0..3).any(|number| self.side(other as usize, number) == [to, from])
             })
         };
         (0..self.len()).find(|triangle| !(0..3).all(|number| is_closed(*triangle, number)))

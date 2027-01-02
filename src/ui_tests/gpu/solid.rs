@@ -4,7 +4,10 @@ use bevy::camera::visibility::RenderLayers;
 use distill_bevy::{PreviewView, RaymarchMaterial, RaymarchRenderTarget, SectionView};
 use distill_solid::Kind::{self, FreeShape, SoftSeam, TooSmall};
 
-use super::*;
+use super::{
+    picture::{complete_render_plugin, picture},
+    *,
+};
 use crate::view::{
     exported_view::{self, ExportedTools, ExportedView, MadeOf, Progress},
     mode::Mode,
@@ -30,7 +33,7 @@ const FULL: &str = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return -1.0; }";
 /// A new object with a step that has this `script`, in the mode for the solid.
 fn solid_of(script: &str) -> TestApp {
     let first = Some(First::Blank { size: 2.0 });
-    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    let mut app = TestApp::rendering(first, complete_render_plugin());
     add_script(&mut app, script);
     app.enter(Icon::Solid);
     app
@@ -243,6 +246,30 @@ fn the_plain_model_follows_a_change_during_the_work() {
         let (_, field, _) = preview.1;
         field != before.1.1
     });
+}
+
+/// The picture looks down on the box, so its middle column goes from the top across an edge to the front.
+#[tag(export)]
+#[test]
+fn a_dark_line_follows_the_edges_in_this_mode_only() {
+    let mut app = solid_of(BOX);
+    wait(&mut app);
+    let has_line = |app: &mut TestApp| {
+        let picture = picture(app, None);
+        let column: Vec<u8> = (0..picture.height())
+            .map(|y| picture.get_pixel(picture.width() / 2, y)[1])
+            .collect();
+        let light = 100;
+        assert!(column.iter().any(|green| *green > light), "no box");
+        // The line is a pixel wide, and can lie between two.
+        column.windows(5).any(|near| {
+            let beside = near[0].min(near[4]);
+            beside > light && near[2] < beside - 30
+        })
+    };
+    assert!(has_line(&mut app));
+    app.enter(Icon::Field);
+    assert!(!has_line(&mut app));
 }
 
 /// The list has the same button as for the mesh, but is there at first.

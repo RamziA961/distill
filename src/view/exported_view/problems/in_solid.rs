@@ -94,6 +94,7 @@ mod tests {
             },
             voxel: 0.5,
             faces: 0,
+            outline: Vec::new(),
             problems,
         }))
     }

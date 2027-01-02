@@ -136,14 +136,13 @@ impl Draft<'_> {
         let net = &self.samples.net;
         let mut border = Border::default();
         for sample in samples {
-            let corners = net.mesh.triangles[*sample as usize];
             for (side, beside) in net.beside[*sample as usize].into_iter().enumerate() {
                 let Some(beside) = beside.filter(|beside| self.of[*beside as usize].is_some())
                 else {
                     continue;
                 };
-                let [from, to] = [corners[side], corners[(side + 1) % 3]];
-                let length = net.place(from).distance(net.place(to));
+                let [from, to] = net.side(*sample as usize, side).map(|at| net.place(at));
+                let length = from.distance(to);
                 border.length += length;
                 if self.samples.is_smooth(*sample, beside) {
                     border.smooth += length;

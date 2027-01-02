@@ -123,6 +123,26 @@ impl Faces {
         &self.of_triangles
     }
 
+    /// Straight lines where one face ends and the next begins, or a place without a face does. They are
+    /// sides of triangles, so this is only roughly where the edges are. [`Solid::outline`] follows the
+    /// calculated ones.
+    ///
+    /// [`Solid::outline`]: crate::Solid::outline
+    pub fn outline(&self) -> Vec<[DVec3; 2]> {
+        let (net, of) = (&self.net, &self.of_triangles);
+        (net.beside.iter().enumerate())
+            .flat_map(|(triangle, beside)| {
+                let sides = beside.iter().enumerate().filter(move |(_, other)| {
+                    // Both triangles have this side. It counts for the first.
+                    other.is_some_and(|other| {
+                        triangle < other as usize && of[triangle] != of[other as usize]
+                    })
+                });
+                sides.map(move |(side, _)| net.side(triangle, side).map(|at| net.place(at)))
+            })
+            .collect()
+    }
+
     /// The places that no surface fits, from the largest.
     pub fn unrecognised(&self) -> &[Place] {
         &self.unrecognised

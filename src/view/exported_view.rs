@@ -22,7 +22,7 @@ use crate::{
         triangles::usual_edge,
     },
 };
-use drawing::{Drawing, MarkerMaterial, Marks};
+use drawing::{Drawing, Lines, MarkerMaterial, Marks};
 pub use problems::Kind;
 use problems::{Problem, in_mesh, in_solid};
 
@@ -346,9 +346,11 @@ impl Made {
             problems: in_mesh::find(&mesh, &check),
         };
         parallel::pause().await;
-        let edge_length = usual_edge(mesh.iter_triangles());
+        let lines = Lines::Triangles {
+            edge_length: usual_edge(mesh.iter_triangles()),
+        };
         Self {
-            drawing: Drawing::new(&mesh, &found.problems, Some(edge_length)),
+            drawing: Drawing::new(&mesh, &found.problems, lines),
             found,
         }
     }
@@ -362,8 +364,9 @@ impl Made {
             problems: in_solid::find(&examined).await,
         };
         parallel::pause().await;
+        let lines = Lines::Outline(examined.outline);
         Self {
-            drawing: Drawing::new(&examined.mesh, &found.problems, None),
+            drawing: Drawing::new(&examined.mesh, &found.problems, lines),
             found,
         }
     }

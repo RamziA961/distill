@@ -59,12 +59,14 @@ Each problem then has a ring that stays large enough to see from far away, becau
 smaller than a pixel.
 
 The mode for the solid shows whether the model can become a
-[solid with true faces](SOLIDS.md), or what is in the way and what usually helps. Places
-without a face are tinted, so that their shape can still be seen, and all problems have a
-ring from the start, because they are what someone came to see. It is the same view as for
-the exported mesh, as both show what an export could write: the work in the background, the
-list, the rings and the way to go from one to the next are shared. Only developer builds
-have this mode, because a solid cannot be exported yet.
+[solid with true faces](SOLIDS.md), or what is in the way and what usually helps. A thin
+dark line shows where one face ends and the next begins. It follows the edges that were
+calculated for the solid, or the triangles if no solid could be built. Places without a face
+are tinted, so that their shape can still be seen, and all problems have a ring from the
+start, because they are what someone came to see. It is the same view as for the exported
+mesh, as both show what an export could write: the work in the background, the list, the
+rings and the way to go from one to the next are shared. Only developer builds have this
+mode, because a solid cannot be exported yet.
 
 ## Views and the section
 

@@ -106,6 +106,24 @@ pub(crate) struct Circle {
 }
 
 impl Solid {
+    /// How many faces it has. This can be more than were [found](crate::Faces::list), because a whole
+    /// ball is cut in two, for example.
+    pub fn face_count(&self) -> usize {
+        self.faces.len()
+    }
+
+    /// Straight lines along all edges, for drawing them. Those along a curve are about as long as a
+    /// voxel, so that it still looks round. A straight edge is a single line, because lines that are
+    /// shorter than a pixel have gaps between them on the screen.
+    pub fn outline(&self) -> Vec<[DVec3; 2]> {
+        (self.edges.iter())
+            .flat_map(|edge| match &edge.curve {
+                Curve::Line { from, to } => vec![[*from, *to]],
+                curve => curve.short_pieces(self.net.voxel),
+            })
+            .collect()
+    }
+
     /// How close two points have to be to count as one.
     pub(crate) fn exact(&self) -> f64 {
         /// The least that this is, in voxels. Rounding is always smaller.
@@ -193,6 +211,11 @@ impl Curve {
     /// The same as straight lines from one point to the next.
     pub fn pieces(&self, pieces: u32) -> Vec<[DVec3; 2]> {
         self.points(pieces).array_windows().copied().collect()
+    }
+
+    /// The same, with as many pieces as it takes for none to be longer than about `longest`.
+    pub fn short_pieces(&self, longest: f64) -> Vec<[DVec3; 2]> {
+        self.pieces((self.length() / longest).ceil().max(1.0) as u32)
     }
 
     /// About how long the curve is.
