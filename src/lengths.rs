@@ -70,13 +70,22 @@ impl Lengths {
 
     /// `volume`, which is in cubed model units, as it is shown.
     pub fn volume(self, volume: f32) -> String {
-        let volume = volume * self.factor().powi(3);
+        self.power(volume * self.factor().powi(3), "³")
+    }
+
+    /// `area`, which is in square model units, as it is shown.
+    pub fn area(self, area: f32) -> String {
+        self.power(area * self.factor().powi(2), "²")
+    }
+
+    /// `shown` with its unit, which has this `exponent`.
+    fn power(self, shown: f32, exponent: &str) -> String {
         // A small part has very few cubic metres.
-        let decimals = decimals_up_to(12, volume);
-        let volume = format!("{volume:.decimals$}");
+        let decimals = decimals_up_to(12, shown);
+        let shown = format!("{shown:.decimals$}");
         match self.has_unit() {
-            true => format!("{volume}{}³", self.suffix()),
-            false => volume,
+            true => format!("{shown}{}{exponent}", self.suffix()),
+            false => shown,
         }
     }
 }
@@ -156,6 +165,7 @@ mod tests {
         assert_eq!(sides, "3 × 0.247 × 0.1 in");
         assert_eq!(Lengths(Some(inches)).volume(1.0), "8.000 in³");
         assert_eq!(Lengths(None).volume(1.0), "1.000");
+        assert_eq!(Lengths(Some(inches)).area(1.0), "4.000 in²");
         let metres = ModelUnit::new(0.005, LengthUnit::Metres).unwrap();
         assert_eq!(Lengths(Some(metres)).volume(1.0), "0.0000001250 m³");
     }

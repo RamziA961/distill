@@ -1,6 +1,9 @@
 //! Tests of the mode that shows whether the model can become a solid, and what is in the way.
 
-use bevy::camera::visibility::RenderLayers;
+use bevy::{
+    camera::visibility::RenderLayers,
+    input::{ButtonState, mouse::MouseButtonInput},
+};
 use distill_bevy::{PreviewView, RaymarchMaterial, RaymarchRenderTarget, SectionView};
 use distill_solid::Kind::{self, FreeShape, SoftSeam, TooSmall};
 
@@ -9,7 +12,8 @@ use super::{
     *,
 };
 use crate::view::{
-    exported_view::{self, ExportedTools, ExportedView, MadeOf, Progress},
+    camera::MainCamera,
+    exported_view::{self, ExportedTools, ExportedView, MadeOf, Progress, SolidFaces},
     mode::Mode,
 };
 
@@ -270,6 +274,95 @@ fn a_dark_line_follows_the_edges_in_this_mode_only() {
     assert!(has_line(&mut app));
     app.enter(Icon::Field);
     assert!(!has_line(&mut app));
+}
+
+/// Moves the pointer to where `point`, which is in the space of the model, is drawn.
+fn point_at(app: &mut TestApp, point: Vec3) {
+    let world = app.app.world_mut();
+    let mut solids = world.query_filtered::<&GlobalTransform, With<SolidFaces>>();
+    let point = solids.single(world).unwrap().transform_point(point);
+    let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<MainCamera>>();
+    let (camera, placement) = cameras.single(world).unwrap();
+    let at = camera.world_to_viewport(placement, point).unwrap();
+    let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+    windows
+        .single_mut(world)
+        .unwrap()
+        .set_cursor_position(Some(at));
+    app.frame();
+}
+
+/// Presses or releases the left button where the pointer is.
+fn press(app: &mut TestApp, state: ButtonState) {
+    let world = app.app.world_mut();
+    let mut windows = world.query_filtered::<Entity, With<PrimaryWindow>>();
+    let window = windows.single(world).unwrap();
+    world.write_message(MouseButtonInput {
+        button: MouseButton::Left,
+        state,
+        window,
+    });
+    app.frame();
+}
+
+/// How many faces of a solid without problems stand out.
+fn highlights(app: &mut TestApp) -> usize {
+    /// The surface and its edges.
+    const ALWAYS: usize = 2;
+    let world = app.app.world_mut();
+    let mut solids = world.query_filtered::<&Children, With<SolidFaces>>();
+    solids.single(world).unwrap().len() - ALWAYS
+}
+
+/// The front of the box is 1 wide and 0.8 high, and the top is 1 wide and 0.6 deep.
+#[tag(export)]
+#[test]
+fn a_click_says_what_a_face_is() {
+    const FRONT: Vec3 = Vec3::new(0.1, 0.1, 0.3);
+    const TOP: Vec3 = Vec3::new(0.1, 0.4, 0.1);
+    const BESIDE: Vec3 = Vec3::new(0.8, 0.1, 0.3);
+    let mut app = solid_of(BOX);
+    wait(&mut app);
+    let says = |app: &mut TestApp, area: &str| {
+        app.settle();
+        app.shows(&format!("Flat face  ·  area {area}"))
+    };
+    let click = |app: &mut TestApp| {
+        press(app, ButtonState::Pressed);
+        press(app, ButtonState::Released);
+    };
+
+    point_at(&mut app, FRONT);
+    assert_eq!(highlights(&mut app), 1);
+    assert!(!says(&mut app, "0.8000"), "only a click selects");
+    click(&mut app);
+    assert_eq!(highlights(&mut app), 1);
+    assert!(says(&mut app, "0.8000"));
+
+    // The camera turns with the drag, and the front stays selected.
+    point_at(&mut app, TOP);
+    assert_eq!(highlights(&mut app), 2);
+    press(&mut app, ButtonState::Pressed);
+    point_at(&mut app, BESIDE);
+    press(&mut app, ButtonState::Released);
+    assert!(says(&mut app, "0.8000"));
+
+    point_at(&mut app, TOP);
+    click(&mut app);
+    assert!(says(&mut app, "0.6000"));
+    point_at(&mut app, BESIDE);
+    assert_eq!(highlights(&mut app), 1);
+    click(&mut app);
+    assert!(!app.shows("Flat face"));
+    assert_eq!(highlights(&mut app), 0);
+
+    point_at(&mut app, FRONT);
+    click(&mut app);
+    assert!(says(&mut app, "0.8000"));
+    for icon in [Icon::Field, Icon::Solid] {
+        app.enter(icon);
+    }
+    assert!(!says(&mut app, "0.8000"), "the mode starts afresh");
 }
 
 /// The list has the same button as for the mesh, but is there at first.

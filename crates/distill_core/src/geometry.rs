@@ -69,6 +69,20 @@ impl Aabb {
             .max(Vec3::ZERO)
             .length()
     }
+
+    /// Where the ray from `origin` along `direction` enters the box, as a multiple of `direction`. This
+    /// is 0 if it starts inside.
+    pub fn entry(&self, origin: Vec3, direction: Vec3) -> Option<f32> {
+        // Between each two opposite sides, the ray is in a slab. In the box, it is in all three.
+        let [one, other] = [self.min, self.max].map(|corner| (corner - origin) / direction);
+        // If the ray runs along a side, this is 0 / 0. It is then always in that slab.
+        let is_along = one.is_nan_mask() | other.is_nan_mask();
+        let enters = Vec3::select(is_along, Vec3::NEG_INFINITY, one.min(other));
+        let leaves = Vec3::select(is_along, Vec3::INFINITY, one.max(other));
+        let (enters, leaves) = (enters.max_element().max(0.0), leaves.min_element());
+        // If the ray runs beside a slab and never gets into it, this is infinite.
+        (enters <= leaves && enters.is_finite()).then_some(enters)
+    }
 }
 
 /// How far places near `corners` can be off because a float only has so many digits. Further from the
@@ -108,6 +122,27 @@ impl Triangle {
     /// Whether all coordinates are finite numbers.
     pub fn is_finite(&self) -> bool {
         self.a.is_finite() && self.b.is_finite() && self.c.is_finite()
+    }
+
+    /// Where the ray from `origin` along `direction` meets the triangle, as a multiple of `direction`.
+    /// It counts from both sides.
+    ///
+    /// This is the method of Möller and Trumbore.
+    pub fn hit(&self, origin: Vec3, direction: Vec3) -> Option<f32> {
+        /// How far past an edge still counts, as a part of the triangle. A ray could otherwise slip
+        /// through between two triangles because of rounding.
+        const PAST: f32 = 1e-5;
+        let (ab, ac) = (self.b - self.a, self.c - self.a);
+        let across = direction.cross(ac);
+        let scale = 1.0 / ab.dot(across);
+        let from_a = origin - self.a;
+        let along_ab = from_a.dot(across) * scale;
+        let side = from_a.cross(ab);
+        let along_ac = direction.dot(side) * scale;
+        let at = ac.dot(side) * scale;
+        // None of these is true for a ray along the triangle's plane, where `scale` is not finite.
+        let is_inside = along_ab >= -PAST && along_ac >= -PAST && along_ab + along_ac <= 1.0 + PAST;
+        (is_inside && at >= 0.0 && at.is_finite()).then_some(at)
     }
 
     /// The point on the triangle closest to `p`.
@@ -206,6 +241,19 @@ mod tests {
 
     fn unit_triangle() -> Triangle {
         Triangle::new(Vec3::ZERO, Vec3::X, Vec3::Y)
+    }
+
+    #[test]
+    fn a_ray_enters_only_the_boxes_in_its_way() {
+        let bounds = Aabb::new(Vec3::ONE, Vec3::splat(3.0));
+        assert_eq!(bounds.entry(Vec3::ZERO, Vec3::ONE), Some(1.0));
+        assert_eq!(bounds.entry(Vec3::splat(2.0), Vec3::X), Some(0.0));
+        assert_eq!(bounds.entry(Vec3::ZERO, Vec3::NEG_ONE), None, "behind");
+        for beside in [0.0, 4.0] {
+            assert_eq!(bounds.entry(Vec3::new(0.0, 2.0, beside), Vec3::X), None);
+        }
+        let along_side = Vec3::new(0.0, 2.0, 1.0);
+        assert_eq!(bounds.entry(along_side, Vec3::X), Some(1.0));
     }
 
     #[test]

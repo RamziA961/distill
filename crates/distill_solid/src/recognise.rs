@@ -31,7 +31,7 @@ mod tests;
 use distill_core::{Aabb, Distances, TriangleMesh};
 use glam::DVec3;
 
-use crate::{net::Net, samples::Samples, surface::Surface};
+use crate::{face_map::FaceMap, net::Net, samples::Samples, surface::Surface};
 use draft::Draft;
 
 /// Finds the faces of a model. `mesh` says roughly where its surface is and has triangles about as
@@ -123,24 +123,14 @@ impl Faces {
         &self.of_triangles
     }
 
-    /// Straight lines where one face ends and the next begins, or a place without a face does. They are
-    /// sides of triangles, so this is only roughly where the edges are. [`Solid::outline`] follows the
-    /// calculated ones.
-    ///
-    /// [`Solid::outline`]: crate::Solid::outline
-    pub fn outline(&self) -> Vec<[DVec3; 2]> {
-        let (net, of) = (&self.net, &self.of_triangles);
-        (net.beside.iter().enumerate())
-            .flat_map(|(triangle, beside)| {
-                let sides = beside.iter().enumerate().filter(move |(_, other)| {
-                    // Both triangles have this side. It counts for the first.
-                    other.is_some_and(|other| {
-                        triangle < other as usize && of[triangle] != of[other as usize]
-                    })
-                });
-                sides.map(move |(side, _)| net.side(triangle, side).map(|at| net.place(at)))
-            })
-            .collect()
+    /// Where the faces are. The edges follow sides of triangles, so they are only roughly right.
+    pub fn face_map(&self) -> FaceMap {
+        FaceMap::new(
+            &self.net,
+            self.list.iter().map(|face| (face.surface, face.faces_out)),
+            self.of_triangles.clone(),
+            self.net.borders(&self.of_triangles),
+        )
     }
 
     /// The places that no surface fits, from the largest.

@@ -38,9 +38,9 @@ const COLOR: LinearRgba = LinearRgba::rgb(0.42, 0.47, 0.5);
 const OUTLINE: LinearRgba = LinearRgba::rgb(0.01, 0.013, 0.018);
 
 /// Draws triangles and lines in one colour, in front of the surface that they lie in. These are the
-/// edges of a solid, and whatever is wrong.
+/// edges of a solid, a face that the user has chosen, and whatever is wrong.
 #[derive(Asset, AsBindGroup, Clone, Debug, TypePath)]
-pub(super) struct OverlayMaterial {
+struct OverlayMaterial {
     #[uniform(0)]
     color: LinearRgba,
 }
@@ -175,14 +175,11 @@ impl Drawing {
         if let Some(bounds) = self.bounds {
             surface.insert(bounds);
         }
-        let always = (NoFrustumCulling, NotShadowCaster);
         if let Lines::Outline(lines) = self.lines {
             surface.insert(WithoutEdges);
             let ends = lines.iter().flatten().map(|end| end.as_vec3()).collect();
             if let Some(outline) = overlay(PrimitiveTopology::LineList, ends) {
-                let outline = Mesh3d(add(world, outline));
-                let dark = MeshMaterial3d(add(world, OverlayMaterial { color: OUTLINE }));
-                world.spawn((ChildOf(parent), outline, dark, always.clone()));
+                draw_over(world, parent, outline, OUTLINE);
             }
         }
         for (kind, marked) in self.marks {
@@ -195,16 +192,38 @@ impl Drawing {
                 ChildOf(marks),
                 Mesh3d(rings),
                 MeshMaterial3d(ring),
-                always.clone(),
+                NoFrustumCulling,
+                NotShadowCaster,
             ));
             if let Some(corners) = marked.corners {
-                let corners = Mesh3d(add(world, corners));
-                let color = color.with_alpha(kind.opacity());
-                let bright = MeshMaterial3d(add(world, OverlayMaterial { color }));
-                world.spawn((ChildOf(marks), corners, bright, always.clone()));
+                draw_over(world, marks, corners, color.with_alpha(kind.opacity()));
             }
         }
     }
+}
+
+/// Draws `mesh` in one `color` over the surface, as a child of `parent`. [`triangles_over`] makes such a
+/// mesh.
+pub(super) fn draw_over(
+    world: &mut World,
+    parent: Entity,
+    mesh: Mesh,
+    color: LinearRgba,
+) -> EntityWorldMut<'_> {
+    let mesh = Mesh3d(add(world, mesh));
+    let material = MeshMaterial3d(add(world, OverlayMaterial { color }));
+    world.spawn((
+        ChildOf(parent),
+        mesh,
+        material,
+        NoFrustumCulling,
+        NotShadowCaster,
+    ))
+}
+
+/// The triangles with these `corners`, or `None` if there are none.
+pub(super) fn triangles_over(corners: Vec<Vec3>) -> Option<Mesh> {
+    overlay(PrimitiveTopology::TriangleList, corners)
 }
 
 fn add<A: Asset>(world: &mut World, asset: A) -> Handle<A> {

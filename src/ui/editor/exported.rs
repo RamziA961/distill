@@ -1,8 +1,9 @@
 //! What the editor shows in the modes for the exported mesh and for the solid: the tools for the mesh
 //! in the toolbar, and in the corner of the view how many triangles or faces there are, with a list
-//! of what is wrong.
+//! of what is wrong, and what the selected face is.
 
 use bevy_egui::egui;
+use distill_solid::{Cylinder, MappedFace, Surface};
 
 use super::{
     legends::{size_and_volume, swatch},
@@ -77,11 +78,12 @@ pub(super) fn problems_toggle(ui: &mut egui::Ui, tools: &mut ExportedTools) {
 }
 
 /// Says how many triangles or faces there are, and the size and volume, or why there is nothing to
-/// show. Lists the problems if that tool is on.
+/// show. Lists the problems if that tool is on, and describes the face that is `selected`.
 pub(super) fn legend(
     ui: &mut egui::Ui,
     view: &ExportedView,
     tools: &mut ExportedTools,
+    selected: Option<&MappedFace>,
     lengths: Lengths,
 ) {
     match view.progress() {
@@ -96,6 +98,10 @@ pub(super) fn legend(
                 problems(ui, found, marking);
                 ui.add_space(theme::space::MEDIUM);
             }
+            if let Some(face) = selected {
+                let (text, hint) = described(face, lengths);
+                theme::over_view(ui, text, false, hint);
+            }
             let (text, hint) = match found.made_of {
                 MadeOf::Triangles(count) => (
                     format!("{} triangles", grouped(count)),
@@ -103,12 +109,56 @@ pub(super) fn legend(
                 ),
                 MadeOf::Faces(count) => (
                     format!("{} faces", grouped(count)),
-                    "How many flat and round faces were found",
+                    "How many flat and round faces there are. Click one to see what it is.",
                 ),
             };
             theme::over_view(ui, text, false, hint);
             size_and_volume(ui, found.totals, false, lengths);
         }
+    }
+}
+
+/// What a face is and the size of it that a drawing would give, and what that means.
+fn described(face: &MappedFace, lengths: Lengths) -> (String, &'static str) {
+    let length = |length: f64| lengths.text(length as f32);
+    match face.surface {
+        Surface::Plane(_) => (
+            format!("Flat face  ·  area {}", lengths.area(face.area as f32)),
+            "A flat side of the model",
+        ),
+        Surface::Cylinder(Cylinder { radius, .. }) if face.goes_around => {
+            let (name, hint) = match face.faces_out {
+                true => ("Round side", "The side of something round, such as a post"),
+                false => ("Hole", "The side of a round hole"),
+            };
+            let diameter = length(2.0 * radius);
+            (format!("{name}  ·  diameter {diameter}"), hint)
+        }
+        Surface::Cylinder(Cylinder { radius, .. }) => {
+            let (name, hint) = match face.faces_out {
+                true => (
+                    "Rounded edge",
+                    "A part of a round side, which curves outwards",
+                ),
+                false => (
+                    "Rounded corner",
+                    "A part of a round side, which curves inwards",
+                ),
+            };
+            (format!("{name}  ·  radius {}", length(radius)), hint)
+        }
+        Surface::Cone(cone) => (
+            format!("Cone  ·  {:.1}° from its axis", cone.angle.to_degrees()),
+            "The side of a cone, such as the bevel around a hole",
+        ),
+        Surface::Sphere(ball) => (
+            format!("Ball  ·  radius {}", length(ball.radius)),
+            "A part of the surface of a ball",
+        ),
+        Surface::Torus(ring) => (
+            format!("Ring  ·  radius {}", length(ring.tube)),
+            "A rounded edge that runs around an axis, such as the fillet around a post",
+        ),
     }
 }
 
@@ -207,7 +257,33 @@ fn grouped(number: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use distill_core::{LengthUnit, ModelUnit};
+    use distill_solid::Axis;
+
     use super::*;
+
+    /// A model unit is 10 mm long here.
+    #[test]
+    fn a_round_face_has_the_size_that_a_drawing_gives() {
+        let axis = Axis {
+            point: Default::default(),
+            direction: Default::default(),
+        };
+        let unit = ModelUnit::new(10.0, LengthUnit::Millimetres).unwrap();
+        let says = |goes_around, faces_out| {
+            let face = MappedFace {
+                surface: Surface::Cylinder(Cylinder { axis, radius: 0.6 }),
+                faces_out,
+                area: 1.0,
+                goes_around,
+            };
+            described(&face, Lengths::new(Some(unit))).0
+        };
+        assert_eq!(says(true, false), "Hole  ·  diameter 12.00 mm");
+        assert_eq!(says(true, true), "Round side  ·  diameter 12.00 mm");
+        assert_eq!(says(false, false), "Rounded corner  ·  radius 6.000 mm");
+        assert_eq!(says(false, true), "Rounded edge  ·  radius 6.000 mm");
+    }
 
     #[test]
     fn long_numbers_are_split_in_threes() {

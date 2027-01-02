@@ -68,6 +68,12 @@ mesh, as both show what an export could write: the work in the background, the l
 rings and the way to go from one to the next are shared. Only developer builds have this
 mode, because a solid cannot be exported yet.
 
+The face under the pointer is highlighted, and a click selects it. The corner of the view
+then says what it is, with the size that a drawing would give, such as the diameter of a
+hole. That size comes from the surface that was found, so it is as exact as the face. Only
+an area is measured on the triangles. Faces can be selected even if there is no solid yet,
+because those that were found are already right.
+
 ## Views and the section
 
 Resources control what the preview shows. Each applies to every preview, and both the

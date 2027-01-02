@@ -40,7 +40,8 @@ pub(super) fn draw_legends(
             }
             Mode::Mesh | Mode::Solid => {
                 let mut tools = shown.exported_tools.clone();
-                exported::legend(ui, &shown.exported, &mut tools, shown.lengths());
+                let face = shown.selected_face();
+                exported::legend(ui, &shown.exported, &mut tools, face, shown.lengths());
                 shown.exported_tools.set_if_neq(tools);
             }
             Mode::Source => {}

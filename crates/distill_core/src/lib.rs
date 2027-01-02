@@ -76,7 +76,8 @@
 //! # Where to find things
 //!
 //! - **Meshes**: [`TriangleMesh`] reads and writes the files. [`Bvh`] finds the nearest triangle.
-//!   [`MeshCheck`] finds what is wrong with one, such as holes.
+//!   [`MeshCheck`] finds what is wrong with one, such as holes. [`Raycaster`] finds the triangle that
+//!   a ray meets first.
 //! - **Fields**: [`SdfGrid`] says where the voxels are. [`Field`] answers questions about a field,
 //!   such as its volume or where a ray hits it. [`surface_nets()`] turns it into a mesh, or
 //!   [`exact_mesh`] if the distance is known between the voxels too: see [`Distances`]. [`Shape`]
@@ -109,7 +110,7 @@ pub use distances::{Change, Distances, Probe};
 pub use field::{Field, Hit, Hits};
 pub use geometry::{Aabb, Triangle, volume_inside};
 pub use grid::{GridError, MAX_AXIS_VOXELS, SdfGrid};
-pub use mesh::{MeshCheck, ReadMeshError, TriangleMesh};
+pub use mesh::{MeshCheck, Raycaster, ReadMeshError, TriangleMesh};
 pub use model_unit::{LengthUnit, ModelUnit, ModelUnitError};
 pub use shape::{Level, Piece, Section, Shape};
 pub use sparse::{BAND_VOXELS, BRICK, SparseField};

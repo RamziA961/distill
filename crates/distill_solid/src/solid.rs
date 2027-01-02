@@ -5,6 +5,7 @@ use std::f64::consts::{PI, TAU};
 use glam::DVec3;
 
 use crate::{
+    face_map::FaceMap,
     net::Net,
     path::{distance_to_piece, lengths},
     spline::Spline,
@@ -106,22 +107,24 @@ pub(crate) struct Circle {
 }
 
 impl Solid {
-    /// How many faces it has. This can be more than were [found](crate::Faces::list), because a whole
-    /// ball is cut in two, for example.
-    pub fn face_count(&self) -> usize {
-        self.faces.len()
-    }
-
-    /// Straight lines along all edges, for drawing them. Those along a curve are about as long as a
-    /// voxel, so that it still looks round. A straight edge is a single line, because lines that are
-    /// shorter than a pixel have gaps between them on the screen.
-    pub fn outline(&self) -> Vec<[DVec3; 2]> {
-        (self.edges.iter())
-            .flat_map(|edge| match &edge.curve {
-                Curve::Line { from, to } => vec![[*from, *to]],
-                curve => curve.short_pieces(self.net.voxel),
-            })
-            .collect()
+    /// Where the faces are, and lines along the calculated edges. There can be more faces than were
+    /// [found](crate::Faces::list), because a whole ball is cut in two, for example.
+    pub fn face_map(&self) -> FaceMap {
+        let edges = (self.edges.iter()).flat_map(|edge| match &edge.curve {
+            // Lines that are shorter than a pixel have gaps between them on the screen, so a straight
+            // edge is a single line.
+            Curve::Line { from, to } => vec![[*from, *to]],
+            curve => curve.short_pieces(self.net.voxel),
+        });
+        FaceMap::new(
+            &self.net,
+            self.faces.iter().map(|face| (face.surface, face.faces_out)),
+            self.of_triangles
+                .iter()
+                .map(|face| Some(*face as u32))
+                .collect(),
+            edges.collect(),
+        )
     }
 
     /// How close two points have to be to count as one.

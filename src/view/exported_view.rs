@@ -23,10 +23,12 @@ use crate::{
     },
 };
 use drawing::{Drawing, Lines, MarkerMaterial, Marks};
+pub use faces::SolidFaces;
 pub use problems::Kind;
 use problems::{Problem, in_mesh, in_solid};
 
 mod drawing;
+mod faces;
 mod problems;
 mod stand_in;
 
@@ -46,6 +48,7 @@ impl Plugin for ExportedViewPlugin {
                     put_tools_away.run_if(resource_changed::<Mode>),
                     make.run_if(resource_exists::<RenderDevice>.and_then(has_work)),
                     stand_in::update.after(PreviewSystems),
+                    (faces::choose, faces::highlight).chain(),
                     (
                         look_at_picked.before(CameraControls),
                         highlight_picked,
@@ -101,6 +104,8 @@ enum Stage {
 /// What has been made, but is not drawn yet.
 struct Made {
     drawing: Drawing,
+    /// Those that the user can point at, if it is a solid.
+    faces: Option<SolidFaces>,
     found: Found,
 }
 
@@ -316,7 +321,7 @@ fn make(world: &mut World) {
         Stage::Making(making) => match making.advance(world.resource::<RenderDevice>()) {
             ControlFlow::Continue(making) => Stage::Making(making),
             ControlFlow::Break(Ok(made)) => {
-                draw(world, made.drawing, mode);
+                draw(world, made.drawing, made.faces, mode);
                 Stage::Shown(made.found)
             }
             ControlFlow::Break(Err(error)) => fail(world, error, mode),
@@ -351,6 +356,7 @@ impl Made {
         };
         Self {
             drawing: Drawing::new(&mesh, &found.problems, lines),
+            faces: None,
             found,
         }
     }
@@ -359,14 +365,16 @@ impl Made {
         let totals = Totals::of_mesh(&examined.mesh);
         parallel::pause().await;
         let found = Found {
-            made_of: MadeOf::Faces(examined.faces),
+            made_of: MadeOf::Faces(examined.faces.faces.len()),
             totals,
             problems: in_solid::find(&examined).await,
         };
         parallel::pause().await;
-        let lines = Lines::Outline(examined.outline);
+        let mut faces = examined.faces;
+        let lines = Lines::Outline(std::mem::take(&mut faces.edges));
         Self {
             drawing: Drawing::new(&examined.mesh, &found.problems, lines),
+            faces: Some(SolidFaces::new(&examined.mesh, faces).await),
             found,
         }
     }
@@ -381,9 +389,12 @@ fn clear(world: &mut World) {
 }
 
 /// Draws what was made, which is then shown in this `mode`.
-fn draw(world: &mut World, drawing: Drawing, mode: Mode) {
+fn draw(world: &mut World, drawing: Drawing, faces: Option<SolidFaces>, mode: Mode) {
     if let Some(parent) = add_drawn(world, mode) {
         drawing.spawn(world, parent);
+        if let Some(faces) = faces {
+            world.entity_mut(parent).insert(faces);
+        }
     }
 }
 

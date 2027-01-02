@@ -6,6 +6,7 @@
 use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_egui::egui;
 use distill_bevy::{PreviewView, SectionAxis, SectionView, ThinWalls};
+use distill_solid::MappedFace;
 
 use super::{
     exported,
@@ -24,7 +25,7 @@ use crate::{
         theme::{Icon, space},
     },
     view::{
-        exported_view::{ExportedTools, ExportedView, Progress},
+        exported_view::{ExportedTools, ExportedView, Progress, SolidFaces},
         lighting::CameraLight,
         mode::{Mode, Modes, OFFERS_SOLID},
         scene::{FloorSpacing, ShowFloor},
@@ -73,6 +74,7 @@ pub(super) struct Shown<'w, 's> {
     pub(super) mode: ResMut<'w, Mode>,
     pub(super) exported: Res<'w, ExportedView>,
     pub(super) exported_tools: ResMut<'w, ExportedTools>,
+    solids: Query<'w, 's, &'static SolidFaces>,
     edges: ResMut<'w, ShowEdges>,
     modes: Modes<'w, 's>,
     pub(super) floor: ResMut<'w, ShowFloor>,
@@ -85,6 +87,11 @@ pub(super) struct Shown<'w, 's> {
 impl Shown<'_, '_> {
     pub(super) fn lengths(&self) -> Lengths {
         Lengths::new(self.object.as_ref().and_then(|object| object.model_unit()))
+    }
+
+    /// The face of the solid that the user has clicked.
+    pub(super) fn selected_face(&self) -> Option<&MappedFace> {
+        self.solids.iter().find_map(SolidFaces::selected)
     }
 
     /// What the view is waiting for, if it is to show something that is still being made.
