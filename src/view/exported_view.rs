@@ -10,6 +10,7 @@ use std::ops::ControlFlow;
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_bevy::{FieldId, Pipeline, PipelineStatus, PreviewSystems, SdfData, SdfPipeline};
 use distill_core::{MeshCheck, SdfGrid, TriangleMesh, parallel};
+use distill_solid::FaceMap;
 
 use crate::{
     error::UserError,
@@ -48,7 +49,6 @@ impl Plugin for ExportedViewPlugin {
                     put_tools_away.run_if(resource_changed::<Mode>),
                     make.run_if(resource_exists::<RenderDevice>.and_then(has_work)),
                     stand_in::update.after(PreviewSystems),
-                    (faces::choose, faces::highlight).chain(),
                     (
                         look_at_picked.before(CameraControls),
                         highlight_picked,
@@ -58,6 +58,13 @@ impl Plugin for ExportedViewPlugin {
                 )
                     .chain(),
             );
+        // The condition lets the compiler leave these out of a build without the mode for the solid.
+        if OFFERS_SOLID {
+            // Something that was just made only has its place in the view after that frame, so these come
+            // before `make`.
+            let choose = (faces::choose, faces::highlight).chain();
+            app.add_systems(Update, choose.after(put_tools_away).before(make));
+        }
     }
 }
 
@@ -370,11 +377,14 @@ impl Made {
             problems: in_solid::find(&examined).await,
         };
         parallel::pause().await;
-        let mut faces = examined.faces;
-        let lines = Lines::Outline(std::mem::take(&mut faces.edges));
+        let FaceMap {
+            faces,
+            of_triangles,
+            edges,
+        } = examined.faces;
         Self {
-            drawing: Drawing::new(&examined.mesh, &found.problems, lines),
-            faces: Some(SolidFaces::new(&examined.mesh, faces).await),
+            drawing: Drawing::new(&examined.mesh, &found.problems, Lines::Outline(edges)),
+            faces: Some(SolidFaces::new(&examined.mesh, faces, of_triangles).await),
             found,
         }
     }

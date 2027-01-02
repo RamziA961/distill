@@ -40,7 +40,10 @@ impl Raycaster {
         let tree = self.tree.as_ref()?;
         let mut nearest = None;
         let mut closest = f32::INFINITY;
-        let entry = |node: &GpuBvhNode| node.bounds().entry(origin, direction);
+        let entry = |node: &GpuBvhNode| {
+            let [enters, _] = node.bounds().crossed_by(origin, direction)?;
+            Some(enters)
+        };
         let mut to_see: Vec<_> = (entry(&tree.nodes[0]).map(|at| (at, &tree.nodes[0])))
             .into_iter()
             .collect();
@@ -104,6 +107,36 @@ mod tests {
             met += usize::from(expected.is_some());
         }
         assert!((100..500).contains(&met), "{met} rays meet something");
+    }
+
+    /// Rounding could make a ray miss all triangles around the point that it is aimed at.
+    #[test]
+    fn no_ray_slips_through_between_triangles() {
+        const SIDE: u32 = 200;
+        let corner = |i: u32| {
+            let at = Vec3::new((i % SIDE) as f32, (i / SIDE) as f32, 0.0) / SIDE as f32;
+            at.with_z(0.02 * (9.0 * at.x).sin() * (7.0 * at.y).cos())
+        };
+        let inner = (0..SIDE - 1).flat_map(|y| (0..SIDE - 1).map(move |x| y * SIDE + x));
+        let sheet = TriangleMesh {
+            positions: (0..SIDE * SIDE).map(corner).collect(),
+            triangles: inner
+                .flat_map(|i| [[i, i + 1, i + SIDE + 1], [i, i + SIDE + 1, i + SIDE]])
+                .collect(),
+        };
+        let raycaster = block_on(Raycaster::new(&sheet));
+        let eye = Vec3::new(0.9, 1.3, 4.0);
+        let missed = (0..SIDE * SIDE)
+            .filter(|i| {
+                [i % SIDE, i / SIDE]
+                    .iter()
+                    .all(|at| (1..SIDE - 1).contains(at))
+            })
+            .filter(|i| {
+                let direction = (corner(*i) - eye).normalize();
+                raycaster.first(eye, direction).is_none()
+            });
+        assert_eq!(missed.count(), 0);
     }
 
     /// This direction is 0 along two axes, which the boxes have to allow.

@@ -3,7 +3,7 @@
 //! of what is wrong, and what the selected face is.
 
 use bevy_egui::egui;
-use distill_solid::{Cylinder, MappedFace, Surface};
+use distill_solid::{MappedFace, Shape};
 
 use super::{
     legends::{size_and_volume, swatch},
@@ -15,7 +15,10 @@ use crate::{
         export_panel::edges_name,
         theme::{self, Icon},
     },
-    view::exported_view::{ExportedTools, ExportedView, Found, Kind, MadeOf, Marking, Progress},
+    view::{
+        exported_view::{ExportedTools, ExportedView, Found, Kind, MadeOf, Marking, Progress},
+        mode::OFFERS_SOLID,
+    },
 };
 
 /// The width of the list of problems, and of the reason why there is nothing to show, in logical
@@ -98,7 +101,8 @@ pub(super) fn legend(
                 problems(ui, found, marking);
                 ui.add_space(theme::space::MEDIUM);
             }
-            if let Some(face) = selected {
+            // The condition leaves the words out of a build that has no solids.
+            if OFFERS_SOLID && let Some(face) = selected {
                 let (text, hint) = described(face, lengths);
                 theme::over_view(ui, text, false, hint);
             }
@@ -118,48 +122,57 @@ pub(super) fn legend(
     }
 }
 
-/// What a face is and the size of it that a drawing would give, and what that means.
+/// What a face is and its size, and what that means.
 fn described(face: &MappedFace, lengths: Lengths) -> (String, &'static str) {
     let length = |length: f64| lengths.text(length as f32);
-    match face.surface {
-        Surface::Plane(_) => (
-            format!("Flat face  ·  area {}", lengths.area(face.area as f32)),
+    let (name, size, hint) = match face.shape {
+        Shape::Flat => (
+            "Flat face",
+            format!("area {}", lengths.area(face.area as f32)),
             "A flat side of the model",
         ),
-        Surface::Cylinder(Cylinder { radius, .. }) if face.goes_around => {
-            let (name, hint) = match face.faces_out {
-                true => ("Round side", "The side of something round, such as a post"),
-                false => ("Hole", "The side of a round hole"),
-            };
-            let diameter = length(2.0 * radius);
-            (format!("{name}  ·  diameter {diameter}"), hint)
-        }
-        Surface::Cylinder(Cylinder { radius, .. }) => {
-            let (name, hint) = match face.faces_out {
-                true => (
-                    "Rounded edge",
-                    "A part of a round side, which curves outwards",
-                ),
-                false => (
-                    "Rounded corner",
-                    "A part of a round side, which curves inwards",
-                ),
-            };
-            (format!("{name}  ·  radius {}", length(radius)), hint)
-        }
-        Surface::Cone(cone) => (
-            format!("Cone  ·  {:.1}° from its axis", cone.angle.to_degrees()),
+        Shape::Hole { radius } => (
+            "Hole",
+            format!("diameter {}", length(2.0 * radius)),
+            "The side of a round hole",
+        ),
+        Shape::Post { radius } => (
+            "Round side",
+            format!("diameter {}", length(2.0 * radius)),
+            "The side of something round, such as a post",
+        ),
+        Shape::InnerRound { radius } => (
+            "Rounded corner",
+            format!("radius {}", length(radius)),
+            "It curves inwards, such as the end of a slot",
+        ),
+        Shape::OuterRound { radius } => (
+            "Rounded edge",
+            format!("radius {}", length(radius)),
+            "It curves outwards, such as the rounded edge of a box",
+        ),
+        Shape::Cone { angle } => (
+            "Cone",
+            format!("{:.1}° from its axis", angle.to_degrees()),
             "The side of a cone, such as the bevel around a hole",
         ),
-        Surface::Sphere(ball) => (
-            format!("Ball  ·  radius {}", length(ball.radius)),
+        Shape::Ball { radius } => (
+            "Ball",
+            format!("radius {}", length(radius)),
             "A part of the surface of a ball",
         ),
-        Surface::Torus(ring) => (
-            format!("Ring  ·  radius {}", length(ring.tube)),
+        Shape::BallPocket { radius } => (
+            "Round pocket",
+            format!("radius {}", length(radius)),
+            "A hollow in the shape of a ball",
+        ),
+        Shape::Ring { radius } => (
+            "Ring",
+            format!("radius {}", length(radius)),
             "A rounded edge that runs around an axis, such as the fillet around a post",
         ),
-    }
+    };
+    (format!("{name}  ·  {size}"), hint)
 }
 
 /// The list of problems. Clicking a kind marks all of them in the view, and the arrows then go from
@@ -258,31 +271,38 @@ fn grouped(number: usize) -> String {
 #[cfg(test)]
 mod tests {
     use distill_core::{LengthUnit, ModelUnit};
-    use distill_solid::Axis;
 
     use super::*;
 
     /// A model unit is 10 mm long here.
     #[test]
-    fn a_round_face_has_the_size_that_a_drawing_gives() {
-        let axis = Axis {
-            point: Default::default(),
-            direction: Default::default(),
-        };
+    fn a_face_has_the_size_that_a_drawing_gives() {
         let unit = ModelUnit::new(10.0, LengthUnit::Millimetres).unwrap();
-        let says = |goes_around, faces_out| {
-            let face = MappedFace {
-                surface: Surface::Cylinder(Cylinder { axis, radius: 0.6 }),
-                faces_out,
-                area: 1.0,
-                goes_around,
-            };
-            described(&face, Lengths::new(Some(unit))).0
-        };
-        assert_eq!(says(true, false), "Hole  ·  diameter 12.00 mm");
-        assert_eq!(says(true, true), "Round side  ·  diameter 12.00 mm");
-        assert_eq!(says(false, false), "Rounded corner  ·  radius 6.000 mm");
-        assert_eq!(says(false, true), "Rounded edge  ·  radius 6.000 mm");
+        let radius = 0.6;
+        let angle = std::f64::consts::FRAC_PI_4;
+        for (shape, expected) in [
+            (Shape::Flat, "Flat face  ·  area 200.0 mm²"),
+            (Shape::Hole { radius }, "Hole  ·  diameter 12.00 mm"),
+            (Shape::Post { radius }, "Round side  ·  diameter 12.00 mm"),
+            (
+                Shape::InnerRound { radius },
+                "Rounded corner  ·  radius 6.000 mm",
+            ),
+            (
+                Shape::OuterRound { radius },
+                "Rounded edge  ·  radius 6.000 mm",
+            ),
+            (Shape::Cone { angle }, "Cone  ·  45.0° from its axis"),
+            (Shape::Ball { radius }, "Ball  ·  radius 6.000 mm"),
+            (
+                Shape::BallPocket { radius },
+                "Round pocket  ·  radius 6.000 mm",
+            ),
+            (Shape::Ring { radius }, "Ring  ·  radius 6.000 mm"),
+        ] {
+            let face = MappedFace { shape, area: 2.0 };
+            assert_eq!(described(&face, Lengths::new(Some(unit))).0, expected);
+        }
     }
 
     #[test]

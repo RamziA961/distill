@@ -433,16 +433,9 @@ impl<'a> Field<'a> {
         let Some(direction) = direction.try_normalize() else {
             return none;
         };
-        let bounds = self.grid.bounds();
-        // Find the part of the ray within the grid, by the slab method.
-        let inverse = direction.recip();
-        let a = (bounds.min - origin) * inverse;
-        let b = (bounds.max - origin) * inverse;
-        let enter = a.min(b).max_element().max(0.0);
-        let exit = a.max(b).min_element();
-        if enter > exit {
+        let Some([enter, exit]) = self.grid.bounds().crossed_by(origin, direction) else {
             return none;
-        }
+        };
         Hits {
             field: *self,
             origin,

@@ -3,11 +3,11 @@
 
 use bevy::prelude::*;
 use distill_core::{Raycaster, TriangleMesh};
-use distill_solid::{FaceMap, MappedFace};
+use distill_solid::MappedFace;
 
-use super::drawing::{draw_over, triangles_over};
+use super::drawing::{OverlayMaterial, draw_over, triangles_over};
 use crate::view::{
-    camera::pointer::{Click, ViewPointer},
+    camera::pointer::{Click, ViewPointer, ray_within},
     mode::Mode,
 };
 
@@ -15,23 +15,56 @@ use crate::view::{
 /// has the drawing below it, so it is gone when that is.
 #[derive(Component)]
 pub struct SolidFaces {
-    map: FaceMap,
+    faces: Vec<MappedFace>,
+    /// The face that each triangle belongs to, if it has one.
+    of_triangles: Vec<Option<u32>>,
+    /// The triangles of each face, so that it can be drawn without looking through all of them.
+    triangles: Vec<Vec<u32>>,
     raycaster: Raycaster,
     chosen: Chosen,
 }
 
-/// The faces that stand out, as their positions in the map.
+/// The faces that stand out, as their positions in [`SolidFaces::faces`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Chosen {
     pointed_at: Option<u32>,
     selected: Option<u32>,
 }
 
+impl Chosen {
+    /// How each face that stands out is highlighted.
+    fn highlights(self) -> Vec<Highlight> {
+        let selected = self.selected.map(|face| Highlight {
+            face,
+            because: Because::Selected,
+        });
+        let pointed_at = self.pointed_at.filter(|_| self.pointed_at != self.selected);
+        let pointed_at = pointed_at.map(|face| Highlight {
+            face,
+            because: Because::PointedAt,
+        });
+        selected.into_iter().chain(pointed_at).collect()
+    }
+}
+
 impl SolidFaces {
-    /// `map` has the faces of `mesh`.
-    pub(super) async fn new(mesh: &TriangleMesh, map: FaceMap) -> Self {
+    /// The `faces` of a solid that is drawn as `mesh`. `of_triangles` has the face that each triangle
+    /// belongs to.
+    pub(super) async fn new(
+        mesh: &TriangleMesh,
+        faces: Vec<MappedFace>,
+        of_triangles: Vec<Option<u32>>,
+    ) -> Self {
+        let mut triangles = vec![Vec::new(); faces.len()];
+        for (face, triangle) in of_triangles.iter().zip(0..) {
+            if let Some(face) = face {
+                triangles[*face as usize].push(triangle);
+            }
+        }
         Self {
-            map,
+            faces,
+            of_triangles,
+            triangles,
             raycaster: Raycaster::new(mesh).await,
             chosen: Chosen::default(),
         }
@@ -39,28 +72,22 @@ impl SolidFaces {
 
     /// The face that the user has clicked.
     pub fn selected(&self) -> Option<&MappedFace> {
-        self.map.faces.get(self.chosen.selected? as usize)
+        self.faces.get(self.chosen.selected? as usize)
     }
 
     /// The face that `ray` meets first. `placement` is that of the mesh in the world.
     fn face_at(&self, ray: Ray3d, placement: &GlobalTransform) -> Option<u32> {
-        let from_world = placement.affine().inverse();
-        let origin = from_world.transform_point3(ray.origin);
-        let direction = from_world.transform_vector3(*ray.direction);
+        let (origin, direction) = ray_within(ray, placement);
         let triangle = self.raycaster.first(origin, direction)?;
-        self.map.of_triangles[triangle as usize]
+        self.of_triangles[triangle as usize]
     }
 
     /// The corners of all triangles of `face`.
     fn corners(&self, face: u32) -> Vec<Vec3> {
-        (self
-            .raycaster
-            .triangles()
-            .iter()
-            .zip(&self.map.of_triangles))
-        .filter(|(_, of)| **of == Some(face))
-        .flat_map(|(triangle, _)| [triangle.a, triangle.b, triangle.c])
-        .collect()
+        (self.triangles[face as usize].iter())
+            .map(|triangle| self.raycaster.triangles()[*triangle as usize])
+            .flat_map(|triangle| [triangle.a, triangle.b, triangle.c])
+            .collect()
     }
 }
 
@@ -121,43 +148,78 @@ impl Because {
     }
 }
 
-/// Draws the colour over the faces that the user has chosen. What stays the same is left alone.
+/// Draws the colour over the faces that the user has chosen.
 pub(super) fn highlight(
     mut commands: Commands,
     solids: Query<(Entity, &SolidFaces), Changed<SolidFaces>>,
-    highlights: Query<(Entity, &Highlight)>,
+    mut highlights: Query<(Entity, &mut Highlight, &MeshMaterial3d<OverlayMaterial>)>,
+    mut materials: ResMut<Assets<OverlayMaterial>>,
 ) {
     for (drawn, solid) in &solids {
-        let Chosen {
-            pointed_at,
-            selected,
-        } = solid.chosen;
-        let pointed_at = pointed_at.filter(|_| pointed_at != selected);
-        let wanted = [
-            (pointed_at, Because::PointedAt),
-            (selected, Because::Selected),
-        ];
-        let wanted = wanted.map(|(face, because)| {
-            Some(Highlight {
-                face: face?,
-                because,
-            })
-        });
-        for (entity, highlight) in &highlights {
-            if !wanted.contains(&Some(*highlight)) {
+        let mut wanted = solid.chosen.highlights();
+        for (entity, mut there, MeshMaterial3d(material)) in &mut highlights {
+            let Some(at) = wanted.iter().position(|wanted| wanted.face == there.face) else {
                 commands.entity(entity).despawn();
+                continue;
+            };
+            // A face that is clicked was pointed at before, and only needs another colour.
+            let wanted = wanted.swap_remove(at);
+            if *there != wanted
+                && let Some(mut material) = materials.get_mut(material)
+            {
+                material.color = wanted.because.color();
+                *there = wanted;
             }
         }
-        for highlight in wanted.into_iter().flatten() {
-            if highlights.iter().any(|(_, there)| *there == highlight) {
-                continue;
-            }
+        for highlight in wanted {
             let Some(triangles) = triangles_over(solid.corners(highlight.face)) else {
                 continue;
             };
             commands.queue(move |world: &mut World| {
-                draw_over(world, drawn, triangles, highlight.because.color()).insert(highlight);
+                // Something else can have removed the solid in the meantime, such as opening a file.
+                if world.get_entity(drawn).is_ok() {
+                    draw_over(world, drawn, triangles, highlight.because.color()).insert(highlight);
+                }
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::tasks::block_on;
+    use distill_solid::Shape;
+
+    use super::*;
+
+    /// The command that adds the highlight only runs after the one that removes the solid.
+    #[test]
+    fn a_highlight_never_outlives_its_solid() {
+        let mesh = TriangleMesh {
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+            triangles: vec![[0, 1, 2]],
+        };
+        let face = MappedFace {
+            shape: Shape::Flat,
+            area: 0.5,
+        };
+        for is_removed in [false, true] {
+            let mut solid = block_on(SolidFaces::new(&mesh, vec![face], vec![Some(0)]));
+            solid.chosen.pointed_at = Some(0);
+            let mut world = World::new();
+            world.init_resource::<Assets<Mesh>>();
+            world.init_resource::<Assets<OverlayMaterial>>();
+            let drawn = world.spawn(solid).id();
+            let remove = move |mut commands: Commands| {
+                if is_removed {
+                    commands.entity(drawn).despawn();
+                }
+            };
+            let mut schedule = Schedule::default();
+            schedule.add_systems((remove, highlight).chain_ignore_deferred());
+            schedule.run(&mut world);
+            let drawn = world.query::<&Highlight>().iter(&world).count();
+            assert_eq!(drawn, usize::from(!is_removed));
         }
     }
 }

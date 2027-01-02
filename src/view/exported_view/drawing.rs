@@ -40,9 +40,9 @@ const OUTLINE: LinearRgba = LinearRgba::rgb(0.01, 0.013, 0.018);
 /// Draws triangles and lines in one colour, in front of the surface that they lie in. These are the
 /// edges of a solid, a face that the user has chosen, and whatever is wrong.
 #[derive(Asset, AsBindGroup, Clone, Debug, TypePath)]
-struct OverlayMaterial {
+pub(super) struct OverlayMaterial {
     #[uniform(0)]
-    color: LinearRgba,
+    pub(super) color: LinearRgba,
 }
 
 impl Material for OverlayMaterial {

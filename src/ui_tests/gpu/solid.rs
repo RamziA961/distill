@@ -305,13 +305,17 @@ fn press(app: &mut TestApp, state: ButtonState) {
     app.frame();
 }
 
-/// How many faces of a solid without problems stand out.
-fn highlights(app: &mut TestApp) -> usize {
-    /// The surface and its edges.
-    const ALWAYS: usize = 2;
+/// How many parts the drawing of the solid has. Each face that stands out adds one.
+fn parts(app: &mut TestApp) -> usize {
     let world = app.app.world_mut();
     let mut solids = world.query_filtered::<&Children, With<SolidFaces>>();
-    solids.single(world).unwrap().len() - ALWAYS
+    solids.single(world).unwrap().len()
+}
+
+/// Clicks where the pointer is.
+fn click(app: &mut TestApp) {
+    press(app, ButtonState::Pressed);
+    press(app, ButtonState::Released);
 }
 
 /// The front of the box is 1 wide and 0.8 high, and the top is 1 wide and 0.6 deep.
@@ -327,21 +331,19 @@ fn a_click_says_what_a_face_is() {
         app.settle();
         app.shows(&format!("Flat face  ·  area {area}"))
     };
-    let click = |app: &mut TestApp| {
-        press(app, ButtonState::Pressed);
-        press(app, ButtonState::Released);
-    };
+    point_at(&mut app, BESIDE);
+    let plain = parts(&mut app);
 
     point_at(&mut app, FRONT);
-    assert_eq!(highlights(&mut app), 1);
+    assert_eq!(parts(&mut app), plain + 1);
     assert!(!says(&mut app, "0.8000"), "only a click selects");
     click(&mut app);
-    assert_eq!(highlights(&mut app), 1);
+    assert_eq!(parts(&mut app), plain + 1);
     assert!(says(&mut app, "0.8000"));
 
     // The camera turns with the drag, and the front stays selected.
     point_at(&mut app, TOP);
-    assert_eq!(highlights(&mut app), 2);
+    assert_eq!(parts(&mut app), plain + 2);
     press(&mut app, ButtonState::Pressed);
     point_at(&mut app, BESIDE);
     press(&mut app, ButtonState::Released);
@@ -351,10 +353,10 @@ fn a_click_says_what_a_face_is() {
     click(&mut app);
     assert!(says(&mut app, "0.6000"));
     point_at(&mut app, BESIDE);
-    assert_eq!(highlights(&mut app), 1);
+    assert_eq!(parts(&mut app), plain + 1);
     click(&mut app);
     assert!(!app.shows("Flat face"));
-    assert_eq!(highlights(&mut app), 0);
+    assert_eq!(parts(&mut app), plain);
 
     point_at(&mut app, FRONT);
     click(&mut app);
@@ -363,6 +365,51 @@ fn a_click_says_what_a_face_is() {
         app.enter(icon);
     }
     assert!(!says(&mut app, "0.8000"), "the mode starts afresh");
+}
+
+/// The upper half of the egg is cut off, which leaves a flat face with a radius of 0.6.
+#[tag(export)]
+#[test]
+fn faces_can_be_selected_before_there_is_a_solid() {
+    let mut app = solid_of(
+        &EGG.replace("return", "return max(p.y,")
+            .replace("0.6);", "0.6));"),
+    );
+    assert_eq!(wait(&mut app).1, [(FreeShape, 1)]);
+    point_at(&mut app, Vec3::new(0.0, 0.0, 0.1));
+    click(&mut app);
+    app.settle();
+    assert!(app.shows("Flat face  ·  area 1.131"));
+    // This is on the round part, which has no face.
+    point_at(&mut app, Vec3::new(0.0, -0.1, 0.5787));
+    click(&mut app);
+    app.settle();
+    assert!(!app.shows("Flat face  ·  area 1.131"));
+}
+
+/// The model is drawn much smaller than it is. The pointer rests beside it while the solid is made, and
+/// would be on it if it were as large as it is.
+#[tag(export)]
+#[test]
+fn a_new_solid_is_not_pointed_at_from_beside_it() {
+    let large = BOX.replace("0.5, 0.4, 0.3", "10.0, 8.0, 6.0");
+    let first = Some(First::Blank { size: 40.0 });
+    let mut app = TestApp::rendering(first, complete_render_plugin());
+    add_script(&mut app, &large);
+    app.enter(Icon::Solid);
+    wait(&mut app);
+    point_at(&mut app, Vec3::new(13.0, 0.0, 0.0));
+    let plain = parts(&mut app);
+
+    add_script(&mut app, &large);
+    app.run_until(|app| found(app).is_none());
+    while found(&app).is_none() {
+        app.frame();
+    }
+    for _ in 0..3 {
+        assert_eq!(parts(&mut app), plain);
+        app.frame();
+    }
 }
 
 /// The list has the same button as for the mesh, but is there at first.

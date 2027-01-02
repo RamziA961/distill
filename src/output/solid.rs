@@ -2,7 +2,7 @@
 //! need, and what is in the way if it cannot.
 
 use distill_bevy::{ExactMesher, NotExact};
-use distill_core::{SparseField, TriangleMesh};
+use distill_core::{SparseField, TriangleMesh, parallel};
 use distill_solid::{FaceMap, Problem, build, check, recognise};
 
 /// What there is to say about the solid of a model. All of it is in model units.
@@ -26,7 +26,10 @@ pub(super) async fn examine(exact: &ExactMesher, field: SparseField) -> Result<E
     // The field can be much larger than the mesh, and the rest takes the longest.
     drop(field);
     let found = recognise(mesh.clone(), grid.voxel_size, &mut surface).await?;
+    // Building the solid uses up what was found, so this has to be done before it is known whether
+    // that works.
     let of_found = found.face_map();
+    parallel::pause().await;
     let (faces, problems) = match build(found) {
         Ok(solid) => {
             let of_solid = solid.face_map();

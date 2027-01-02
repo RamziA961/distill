@@ -76,6 +76,16 @@ impl ViewPointer<'_, '_> {
     }
 }
 
+/// The origin and the direction of `ray`, which is in the world, in the space of something with this
+/// `placement`. The direction can have any length.
+pub fn ray_within(ray: Ray3d, placement: &GlobalTransform) -> (Vec3, Vec3) {
+    let from_world = placement.affine().inverse();
+    (
+        from_world.transform_point3(ray.origin),
+        from_world.transform_vector3(*ray.direction),
+    )
+}
+
 /// How a camera maps the world onto the window.
 #[derive(Clone, Copy)]
 pub struct CameraView<'a> {

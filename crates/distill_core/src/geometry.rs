@@ -70,9 +70,9 @@ impl Aabb {
             .length()
     }
 
-    /// Where the ray from `origin` along `direction` enters the box, as a multiple of `direction`. This
-    /// is 0 if it starts inside.
-    pub fn entry(&self, origin: Vec3, direction: Vec3) -> Option<f32> {
+    /// Where the ray from `origin` along `direction` enters the box and where it leaves it, as multiples
+    /// of `direction`. If it starts inside, it enters at 0.
+    pub fn crossed_by(&self, origin: Vec3, direction: Vec3) -> Option<[f32; 2]> {
         // Between each two opposite sides, the ray is in a slab. In the box, it is in all three.
         let [one, other] = [self.min, self.max].map(|corner| (corner - origin) / direction);
         // If the ray runs along a side, this is 0 / 0. It is then always in that slab.
@@ -81,7 +81,7 @@ impl Aabb {
         let leaves = Vec3::select(is_along, Vec3::INFINITY, one.max(other));
         let (enters, leaves) = (enters.max_element().max(0.0), leaves.min_element());
         // If the ray runs beside a slab and never gets into it, this is infinite.
-        (enters <= leaves && enters.is_finite()).then_some(enters)
+        (enters <= leaves && enters.is_finite()).then_some([enters, leaves])
     }
 }
 
@@ -130,8 +130,9 @@ impl Triangle {
     /// This is the method of Möller and Trumbore.
     pub fn hit(&self, origin: Vec3, direction: Vec3) -> Option<f32> {
         /// How far past an edge still counts, as a part of the triangle. A ray could otherwise slip
-        /// through between two triangles because of rounding.
-        const PAST: f32 = 1e-5;
+        /// through between two triangles because of rounding, which is more for a small triangle that
+        /// is far away.
+        const PAST: f32 = 1e-3;
         let (ab, ac) = (self.b - self.a, self.c - self.a);
         let across = direction.cross(ac);
         let scale = 1.0 / ab.dot(across);
@@ -140,7 +141,7 @@ impl Triangle {
         let side = from_a.cross(ab);
         let along_ac = direction.dot(side) * scale;
         let at = ac.dot(side) * scale;
-        // None of these is true for a ray along the triangle's plane, where `scale` is not finite.
+        // For a ray along the triangle's plane, `scale` is not finite, and these are never all true.
         let is_inside = along_ab >= -PAST && along_ac >= -PAST && along_ab + along_ac <= 1.0 + PAST;
         (is_inside && at >= 0.0 && at.is_finite()).then_some(at)
     }
@@ -244,16 +245,17 @@ mod tests {
     }
 
     #[test]
-    fn a_ray_enters_only_the_boxes_in_its_way() {
+    fn a_ray_crosses_only_the_boxes_in_its_way() {
         let bounds = Aabb::new(Vec3::ONE, Vec3::splat(3.0));
-        assert_eq!(bounds.entry(Vec3::ZERO, Vec3::ONE), Some(1.0));
-        assert_eq!(bounds.entry(Vec3::splat(2.0), Vec3::X), Some(0.0));
-        assert_eq!(bounds.entry(Vec3::ZERO, Vec3::NEG_ONE), None, "behind");
+        let cross = |origin, direction| bounds.crossed_by(origin, direction);
+        assert_eq!(cross(Vec3::ZERO, Vec3::ONE), Some([1.0, 3.0]));
+        assert_eq!(cross(Vec3::splat(2.0), Vec3::X), Some([0.0, 1.0]));
+        assert_eq!(cross(Vec3::ZERO, Vec3::NEG_ONE), None, "behind");
         for beside in [0.0, 4.0] {
-            assert_eq!(bounds.entry(Vec3::new(0.0, 2.0, beside), Vec3::X), None);
+            assert_eq!(cross(Vec3::new(0.0, 2.0, beside), Vec3::X), None);
         }
         let along_side = Vec3::new(0.0, 2.0, 1.0);
-        assert_eq!(bounds.entry(along_side, Vec3::X), Some(1.0));
+        assert_eq!(cross(along_side, Vec3::X), Some([1.0, 3.0]));
     }
 
     #[test]
