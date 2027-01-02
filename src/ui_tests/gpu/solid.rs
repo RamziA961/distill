@@ -168,6 +168,11 @@ fn the_plain_model_stands_in_until_the_work_is_done() {
     let field = (true, false, PreviewView::ThinWalls);
     let stand_in = (false, true, PreviewView::Shaded);
     assert_eq!(drawn(&mut app), [field, stand_in]);
+    // It also does so after going straight to another mode while the work goes on.
+    app.enter(Icon::ExportedMesh);
+    assert!(app.shows("Making the mesh…"));
+    assert_eq!(drawn(&mut app), [field, stand_in]);
+    app.enter(Icon::Solid);
     wait(&mut app);
     assert_eq!(drawn(&mut app), [field]);
 

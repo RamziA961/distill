@@ -21,6 +21,14 @@ type Preview = (
     &'static MeshMaterial3d<RaymarchMaterial>,
 );
 
+/// The copy of it, and the mode that shows that.
+type Copied = (
+    Entity,
+    &'static mut ShownIn,
+    &'static mut Mesh3d,
+    &'static MeshMaterial3d<RaymarchMaterial>,
+);
+
 /// Adds the copy when the work starts, keeps it up to date with the preview, and removes it once the
 /// work is done.
 pub(super) fn update(
@@ -28,14 +36,14 @@ pub(super) fn update(
     mode: Res<Mode>,
     view: Res<ExportedView>,
     previews: Query<Preview, (With<RaymarchRenderTarget>, Without<StandIn>)>,
-    mut copies: Query<(Entity, &mut Mesh3d, &MeshMaterial3d<RaymarchMaterial>), With<StandIn>>,
+    mut copies: Query<Copied, With<StandIn>>,
     mut materials: ResMut<Assets<RaymarchMaterial>>,
     mut changes: MessageReader<AssetEvent<RaymarchMaterial>>,
 ) {
     let is_needed = *mode == view.what.mode() && matches!(view.progress(), Progress::Making);
     let Some((model, mesh, material)) = previews.iter().next().filter(|_| is_needed) else {
         changes.clear();
-        for (copy, ..) in &copies {
+        for (copy, ..) in &mut copies {
             commands.entity(copy).despawn();
         }
         return;
@@ -44,7 +52,9 @@ pub(super) fn update(
     let Some(plain) = materials.get(material).map(plain) else {
         return;
     };
-    if let Some((_, mut copied_mesh, copied_material)) = copies.iter_mut().next() {
+    if let Some((_, mut shown_in, mut copied_mesh, copied_material)) = copies.iter_mut().next() {
+        // The user can go from one mode straight to the other.
+        shown_in.0 = *mode;
         copied_mesh.set_if_neq(mesh.clone());
         if has_changed && let Some(mut copied) = materials.get_mut(copied_material) {
             *copied = plain;
