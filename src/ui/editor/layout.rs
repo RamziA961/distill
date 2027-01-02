@@ -330,9 +330,9 @@ pub(super) fn draw_editor(
         editor.warnings = found;
     }
     draw_legends(&ctx, view, &mut shown, &editor.warnings);
-    // The mesh is made from the model, so the model comes first.
-    let mesh = || shown.waits_for_mesh().then(|| progress::MAKING_MESH.into());
-    draw_progress(&ctx, view, model.work().or_else(mesh));
+    // What an export writes is made from the model, so the model comes first.
+    let exported = || shown.waits_for().map(Into::into);
+    draw_progress(&ctx, view, model.work().or_else(exported));
 
     if actions.dragging {
         history.hold(now);

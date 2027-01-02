@@ -1,7 +1,5 @@
-//! What draws an exported mesh and its problems: the surface, with the wrong triangles and edges in a
-//! bright colour on top, and a ring around each problem.
-
-use std::collections::HashMap;
+//! What draws an exported mesh or solid and its problems: the surface, with the wrong triangles and
+//! edges in a bright colour on top, and a ring around each problem.
 
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -20,8 +18,8 @@ use bevy::{
 };
 use distill_core::TriangleMesh;
 
-use super::problems::{Kind, Problem};
-use crate::view::triangles::{TriangleMaterial, usual_edge};
+use super::problems::{Kind, Problem, corners};
+use crate::view::triangles::{TriangleMaterial, WithoutEdges};
 
 pub(super) fn plugin(app: &mut App) {
     embedded_asset!(app, "problem.wesl");
@@ -49,6 +47,13 @@ impl Material for ProblemMaterial {
 
     fn fragment_shader() -> ShaderRef {
         "embedded://distill/view/exported_view/problem.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        match self.color.alpha < 1.0 {
+            true => AlphaMode::Blend,
+            false => AlphaMode::Opaque,
+        }
     }
 
     fn enable_prepass() -> bool {
@@ -100,23 +105,28 @@ pub(super) struct Drawing {
     surface: Mesh,
     /// The box around the surface, without which Bevy would look for it on the window's thread.
     bounds: Option<Aabb>,
-    edge_length: f32,
+    edge_length: Option<f32>,
     marks: Vec<(Kind, Marked)>,
 }
 
 /// What marks the problems of one kind.
 struct Marked {
-    /// Their triangles or edges.
-    corners: Mesh,
+    /// Their triangles or edges, if they are more than points.
+    corners: Option<Mesh>,
     rings: Mesh,
 }
 
 impl Drawing {
-    pub(super) fn new(mesh: &TriangleMesh, problems: &HashMap<Kind, Vec<Problem>>) -> Self {
+    /// Draws `mesh` and marks its `problems`. `edge_length` is about how long the edges of its
+    /// triangles are, or `None` if they are never drawn.
+    pub(super) fn new(
+        mesh: &TriangleMesh,
+        problems: &[(Kind, Vec<Problem>)],
+        edge_length: Option<f32>,
+    ) -> Self {
         // The shader needs the three corners of a triangle after each other, so no two triangles
         // share a vertex.
-        let triangles = mesh.iter_triangles();
-        let corners: Vec<Vec3> = triangles.flat_map(|t| [t.a, t.b, t.c]).collect();
+        let corners = corners(mesh.iter_triangles());
         let surface = empty(PrimitiveTopology::TriangleList)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners);
         let marks = (problems.iter())
@@ -131,7 +141,7 @@ impl Drawing {
         Self {
             bounds: surface.get_aabb(),
             surface,
-            edge_length: usual_edge(mesh.iter_triangles()),
+            edge_length,
             marks: marks.collect(),
         }
     }
@@ -139,7 +149,10 @@ impl Drawing {
     /// Adds what draws the mesh to the entity `parent`.
     pub(super) fn spawn(self, world: &mut World, parent: Entity) {
         let surface = add(world, self.surface);
-        let shading = add(world, TriangleMaterial::new(COLOR, self.edge_length));
+        let shading = add(
+            world,
+            TriangleMaterial::new(COLOR, self.edge_length.unwrap_or_default()),
+        );
         let mut surface = world.spawn((
             ChildOf(parent),
             Mesh3d(surface),
@@ -149,25 +162,28 @@ impl Drawing {
         if let Some(bounds) = self.bounds {
             surface.insert(bounds);
         }
+        if self.edge_length.is_none() {
+            surface.insert(WithoutEdges);
+        }
         for (kind, marked) in self.marks {
             let color = LinearRgba::from_f32_array_no_alpha(kind.color());
-            let corners = add(world, marked.corners);
-            let bright = add(world, ProblemMaterial { color });
             let rings = add(world, marked.rings);
             let ring = add(world, MarkerMaterial { color, picked: -1 });
             let always = (NoFrustumCulling, NotShadowCaster);
+            let marks = (Marks(kind), Transform::default(), Visibility::Hidden);
+            let marks = world.spawn((ChildOf(parent), marks)).id();
             world.spawn((
-                (
-                    ChildOf(parent),
-                    Marks(kind),
-                    Transform::default(),
-                    Visibility::Hidden,
-                ),
-                children![
-                    (Mesh3d(corners), MeshMaterial3d(bright), always.clone()),
-                    (Mesh3d(rings), MeshMaterial3d(ring), always),
-                ],
+                ChildOf(marks),
+                Mesh3d(rings),
+                MeshMaterial3d(ring),
+                always.clone(),
             ));
+            if let Some(corners) = marked.corners {
+                let corners = Mesh3d(add(world, corners));
+                let color = color.with_alpha(kind.opacity());
+                let bright = MeshMaterial3d(add(world, ProblemMaterial { color }));
+                world.spawn((ChildOf(marks), corners, bright, always));
+            }
         }
     }
 }
@@ -181,15 +197,18 @@ fn empty(topology: PrimitiveTopology) -> Mesh {
     Mesh::new(topology, RenderAssetUsages::RENDER_WORLD)
 }
 
-/// The triangles or edges of `problems`, which are of this `kind`.
-fn corners_of(kind: Kind, problems: &[Problem]) -> Mesh {
+/// The triangles or edges of `problems`, which are of this `kind`. There are none if they are points.
+fn corners_of(kind: Kind, problems: &[Problem]) -> Option<Mesh> {
     let topology = match kind {
         Kind::Hole | Kind::Crowded | Kind::Turned => PrimitiveTopology::LineList,
-        Kind::Crossing | Kind::Fold | Kind::Sliver => PrimitiveTopology::TriangleList,
+        Kind::Crossing | Kind::Fold | Kind::Sliver | Kind::InSolid(_) => {
+            PrimitiveTopology::TriangleList
+        }
     };
     let corners = problems.iter().flat_map(|problem| &problem.corners);
     let corners: Vec<Vec3> = corners.copied().collect();
-    empty(topology).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners)
+    (!corners.is_empty())
+        .then(|| empty(topology).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners))
 }
 
 /// A square for each of `problems`, whose corners are all in its middle. The shader moves them apart.

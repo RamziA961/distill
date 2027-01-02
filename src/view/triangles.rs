@@ -15,7 +15,7 @@ use distill_core::Triangle;
 
 use crate::view::mode::ShowMode;
 
-/// Whether the edges of the triangles are drawn, in every mode that shows a mesh.
+/// Whether the edges of the triangles are drawn, in every mode that shows a mesh for its own sake.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShowEdges(pub bool);
 
@@ -30,6 +30,11 @@ impl Plugin for TrianglesPlugin {
             .add_systems(PostUpdate, show_edges.after(ShowMode));
     }
 }
+
+/// Keeps the edges of this mesh's triangles out of the view, whatever [`ShowEdges`] says. This is for a
+/// mesh that stands for something else, whose triangles mean nothing.
+#[derive(Component)]
+pub(super) struct WithoutEdges;
 
 /// Draws the triangles of a mesh and their edges. The mesh has no indices: the three corners of each
 /// triangle follow each other.
@@ -92,7 +97,7 @@ pub(super) fn usual_edge(triangles: impl Iterator<Item = Triangle>) -> f32 {
 
 fn show_edges(
     show: Res<ShowEdges>,
-    meshes: Query<&MeshMaterial3d<TriangleMaterial>>,
+    meshes: Query<&MeshMaterial3d<TriangleMaterial>, Without<WithoutEdges>>,
     mut materials: ResMut<Assets<TriangleMaterial>>,
 ) {
     let edges = f32::from(u8::from(show.0));
@@ -119,19 +124,22 @@ mod tests {
     }
 
     #[test]
-    fn the_edges_of_every_mesh_follow_the_switch() {
+    fn the_edges_of_every_mesh_follow_the_switch_except_those_without() {
         let mut app = App::new();
         app.init_resource::<Assets<TriangleMaterial>>()
             .insert_resource(ShowEdges(true))
             .add_systems(Update, show_edges);
         let mut materials = app.world_mut().resource_mut::<Assets<TriangleMaterial>>();
         let material = materials.add(TriangleMaterial::new(LinearRgba::WHITE, 1.0));
+        let without = materials.add(TriangleMaterial::new(LinearRgba::WHITE, 1.0));
         app.world_mut().spawn(MeshMaterial3d(material.clone()));
+        (app.world_mut()).spawn((MeshMaterial3d(without.clone()), WithoutEdges));
         for (on, edges) in [(true, 1.0), (false, 0.0)] {
             app.insert_resource(ShowEdges(on));
             app.update();
             let materials = app.world().resource::<Assets<TriangleMaterial>>();
             assert_eq!(materials.get(&material).unwrap().edges, edges);
+            assert_eq!(materials.get(&without).unwrap().edges, 0.0);
         }
     }
 }

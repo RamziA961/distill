@@ -49,6 +49,6 @@ fn an_empty_object_is_not_exported() {
     ]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
-    assert!(stderr.contains("no solid"), "{stderr}");
+    assert!(stderr.contains("The result is empty"), "{stderr}");
     assert!(!out.exists());
 }

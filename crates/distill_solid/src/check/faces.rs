@@ -2,7 +2,6 @@
 //! together than the voxels that the faces were recognised on.
 
 use distill_core::{Distances, Probe, TriangleMesh, parallel};
-use futures_lite::future::yield_now;
 use glam::{DVec3, Vec3};
 
 use super::{AT_ONCE, CLOSE};
@@ -116,7 +115,7 @@ impl Asked<'_> {
         points: &[Point],
         surface: &mut S,
     ) -> Result<(), S::Error> {
-        yield_now().await;
+        parallel::pause().await;
         let close = CLOSE * self.solid.net.voxel;
         let mut offs = offs(self.solid, points, surface).await?;
         let doubted: Vec<(usize, Point)> = (points.iter().enumerate())

@@ -56,6 +56,7 @@ distill_gpu = { version = "0.1.0", path = "crates/distill_gpu" }
 distill_protocol = { path = "crates/distill_protocol", features = ["clap"] }
 distill_script = { path = "crates/distill_script" }
 distill_settings = { path = "crates/distill_settings" }
+distill_solid = { path = "crates/distill_solid" }
 # Keep on a version made for bevy_egui's egui.
 egui-phosphor = "0.14"
 image = { version = "0.25.8", default-features = false, features = ["png"] }
@@ -122,12 +123,15 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 
-# This crate's CPU work on meshes blocks the page, so speed matters more than size.
+# The CPU work of these crates on meshes blocks the page, so speed matters more than size.
 [profile.web-release.package.distill_core]
 opt-level = 3
 
+[profile.web-release.package.distill_solid]
+opt-level = 3
+
 [features]
-# Wireframes and asset hot reload.
+# Wireframes, asset hot reload and the view of the solid.
 distill-dev = ["bevy/file_watcher"]
 # Tracing spans for profiling, for example with Tracy. Adds runtime overhead.
 trace = ["bevy/trace"]

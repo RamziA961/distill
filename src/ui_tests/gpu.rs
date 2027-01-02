@@ -4,6 +4,7 @@ mod agents;
 mod exported;
 mod picture;
 mod resolution;
+mod solid;
 mod views;
 
 use super::*;
@@ -17,6 +18,7 @@ use crate::{
     files::scripted::{answer_next, suggested},
     object::Actor,
     output::{AgentExports, Exported},
+    view::camera::orbit::OrbitCamera,
 };
 use test_tag::tag;
 
@@ -55,18 +57,37 @@ fn exports_are_written_and_give_notice_for_a_while() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Adds a step that makes a tube longer than the box. Its mesh is open where the box cuts it off.
-fn add_cut_off(app: &mut TestApp) {
-    let endless = "fn sdf(p: vec3<f32>, d: f32) -> f32 {
-        return length(p.xz) - 0.1;
-    }";
+/// What the camera looks at, once it has stopped moving.
+fn target(app: &mut TestApp) -> Vec3 {
+    let mut still = 0;
+    let mut last = None;
+    while still < 5 {
+        app.frame();
+        let mut cameras = app.app.world_mut().query::<&OrbitCamera>();
+        let now = *cameras.single(app.app.world()).unwrap();
+        still = if last == Some(now) { still + 1 } else { 0 };
+        last = Some(now);
+    }
+    last.unwrap().target
+}
+
+/// Adds a step with this `script`.
+fn add_script(app: &mut TestApp, script: &str) {
     let step = Command::AddStep {
         name: None,
-        script: Some(endless.to_string()),
+        script: Some(script.to_string()),
         built_in: None,
         ready_made: None,
     };
     command::run(app.app.world_mut(), step).unwrap();
+}
+
+/// Adds a step that makes a tube longer than the box. Its mesh is open where the box cuts it off.
+fn add_cut_off(app: &mut TestApp) {
+    add_script(
+        app,
+        "fn sdf(p: vec3<f32>, d: f32) -> f32 { return length(p.xz) - 0.1; }",
+    );
 }
 
 /// The notice of what was saved warns that its mesh is not a clean solid, and the next notice

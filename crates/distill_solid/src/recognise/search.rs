@@ -1,7 +1,6 @@
 //! Looks for faces all over the model.
 
 use distill_core::parallel;
-use futures_lite::future::yield_now;
 
 use super::{
     draft::Draft,
@@ -57,8 +56,10 @@ impl Draft<'_> {
             };
             self.find_all(&search).await;
             self.join_parts(within);
+            parallel::pause().await;
             self.share_axes();
             self.fill_holes(within);
+            parallel::pause().await;
         }
     }
 
@@ -71,7 +72,7 @@ impl Draft<'_> {
         // while none do.
         let mut at_once = 1;
         loop {
-            yield_now().await;
+            parallel::pause().await;
             let seeds: Vec<u32> = (left.by_ref())
                 .filter(|sample| !done[*sample as usize] && self.of[*sample as usize].is_none())
                 .take(at_once)
@@ -82,9 +83,10 @@ impl Draft<'_> {
             let found = match seeds[..] {
                 // Starting threads for it would take longer.
                 [seed] => vec![self.find_from(seed, search)],
-                _ => parallel::each(seeds.len() as u32, |i| {
-                    self.find_from(seeds[i as usize], search)
-                }),
+                _ => {
+                    let from = |i| self.find_from(seeds[i as usize], search);
+                    parallel::each_with_pauses(seeds.len() as u32, from).await
+                }
             };
             at_once = (2 * at_once).min(MOST_AT_ONCE);
             for (seed, mut found) in seeds.into_iter().zip(found) {

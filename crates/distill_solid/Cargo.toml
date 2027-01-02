@@ -8,8 +8,10 @@ description = "Turns a model into a solid with true faces, as CAD programs need 
 
 [dependencies]
 distill_core = { path = "../distill_core" }
-futures-lite = "2"
 glam = { workspace = true }
 rustc-hash = { workspace = true }
 thiserror = { workspace = true }
 nalgebra = { version = "0.35", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+futures-lite = "2"

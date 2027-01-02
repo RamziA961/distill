@@ -108,6 +108,7 @@ impl Draft<'_> {
             point: nearest,
             bounds: Aabb::new(min.as_vec3(), max.as_vec3()),
             area: self.samples.area(samples),
+            triangles: samples.to_vec(),
             cause: self.cause(samples),
         }
     }

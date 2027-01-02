@@ -22,8 +22,8 @@ use crate::{
 
 /// Draws the key at the bottom left of `view`, the part of the window that the 3D view covers.
 /// For the field, it has the `warnings` about the model, and the colours of the way that it is
-/// drawn. For the exported mesh, it has the number of triangles and what is wrong with them. Both
-/// have the size and volume of what is shown.
+/// drawn. For the exported mesh or the solid, it has the number of triangles or faces and what is
+/// wrong with them. All have the size and volume of what is shown.
 pub(super) fn draw_legends(
     ctx: &egui::Context,
     view: egui::Rect,
@@ -38,10 +38,10 @@ pub(super) fn draw_legends(
                 field_legend(ui, shown, warnings);
                 totals_legend(ui, &shown.totals, shown.lengths());
             }
-            Mode::Mesh => {
-                let mut tools = shown.mesh_tools.clone();
+            Mode::Mesh | Mode::Solid => {
+                let mut tools = shown.exported_tools.clone();
                 exported::legend(ui, &shown.exported, &mut tools, shown.lengths());
-                shown.mesh_tools.set_if_neq(tools);
+                shown.exported_tools.set_if_neq(tools);
             }
             Mode::Source => {}
         });

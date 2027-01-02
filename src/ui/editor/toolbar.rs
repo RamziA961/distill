@@ -1,7 +1,7 @@
 //! The toolbar at the top of the 3D view, in the middle. It chooses the mode of the view, and has the
 //! tools of that mode. Those for the field are the way it is drawn, the section, the measuring tools
-//! and the light. Both meshes have a wireframe. The floor and the list of controls are there in every
-//! mode.
+//! and the light. Both meshes have a wireframe, and the exported mesh and the solid have a list of
+//! problems. The floor and the list of controls are there in every mode.
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_egui::egui;
@@ -11,6 +11,7 @@ use super::{
     exported,
     legends::section_swatches,
     measure::{Measure, Tool},
+    progress::{MAKING_MESH, MAKING_SOLID},
     size::SizeLabel,
 };
 use crate::{
@@ -23,9 +24,9 @@ use crate::{
         theme::{Icon, space},
     },
     view::{
-        exported_view::{ExportedView, MeshTools, Progress},
+        exported_view::{ExportedTools, ExportedView, Progress},
         lighting::CameraLight,
-        mode::{Mode, Modes},
+        mode::{Mode, Modes, OFFERS_SOLID},
         scene::{FloorSpacing, ShowFloor},
         triangles::ShowEdges,
     },
@@ -71,7 +72,7 @@ pub(super) struct Shown<'w, 's> {
     pub(super) camera_light: ResMut<'w, CameraLight>,
     pub(super) mode: ResMut<'w, Mode>,
     pub(super) exported: Res<'w, ExportedView>,
-    pub(super) mesh_tools: ResMut<'w, MeshTools>,
+    pub(super) exported_tools: ResMut<'w, ExportedTools>,
     edges: ResMut<'w, ShowEdges>,
     modes: Modes<'w, 's>,
     pub(super) floor: ResMut<'w, ShowFloor>,
@@ -86,9 +87,14 @@ impl Shown<'_, '_> {
         Lengths::new(self.object.as_ref().and_then(|object| object.model_unit()))
     }
 
-    /// Whether the view is to show the exported mesh, which is still being made.
-    pub(super) fn waits_for_mesh(&self) -> bool {
-        *self.mode == Mode::Mesh && matches!(self.exported.progress(), Progress::Making)
+    /// What the view is waiting for, if it is to show something that is still being made.
+    pub(super) fn waits_for(&self) -> Option<&'static str> {
+        let text = match *self.mode {
+            Mode::Mesh => MAKING_MESH,
+            Mode::Solid => MAKING_SOLID,
+            Mode::Field | Mode::Source => return None,
+        };
+        matches!(self.exported.progress(), Progress::Making).then_some(text)
     }
 }
 
@@ -110,7 +116,7 @@ pub(super) fn draw_toolbar(
     let mut floor = *shown.floor;
     let current = *shown.mode;
     let mut mode = current;
-    let mut mesh_tools = shown.mesh_tools.clone();
+    let mut exported_tools = shown.exported_tools.clone();
     let mut edges = *shown.edges;
     let toolbar = egui::Area::new(egui::Id::new("toolbar"))
         .pivot(egui::Align2::CENTER_TOP)
@@ -149,7 +155,11 @@ pub(super) fn draw_toolbar(
                             camera_light_toggle(ui, &mut camera_light.0, is_lit(chosen));
                         }
                         Mode::Mesh => {
-                            exported::tools(ui, &mut mesh_tools, &mut edges.0);
+                            exported::tools(ui, &mut exported_tools, &mut edges.0);
+                            ui.separator();
+                        }
+                        Mode::Solid => {
+                            exported::problems_toggle(ui, &mut exported_tools);
                             ui.separator();
                         }
                         Mode::Source => {
@@ -177,7 +187,7 @@ pub(super) fn draw_toolbar(
     // every preview.
     shown.preview.set_if_neq(chosen);
     shown.mode.set_if_neq(mode);
-    shown.mesh_tools.set_if_neq(mesh_tools);
+    shown.exported_tools.set_if_neq(exported_tools);
     shown.edges.set_if_neq(edges);
     shown.section.set_if_neq(cut);
     shown.measure.set_if_neq(tool);
@@ -204,6 +214,10 @@ fn mode_buttons(ui: &mut egui::Ui, mode: &mut Mode, modes: &Modes) {
     button(Mode::Field, Icon::Field, "Field: what the steps made", "");
     let hint = "Mesh: the triangles that an export writes";
     button(Mode::Mesh, Icon::ExportedMesh, hint, "No object is open.");
+    if OFFERS_SOLID {
+        let hint = "Solid: whether CAD programs can get true faces, and what is in the way";
+        button(Mode::Solid, Icon::Solid, hint, "No object is open.");
+    }
     let keys = Action::ShowSource.keys().unwrap_or_default();
     let hint = format!("Source: the mesh that the object was made from ({keys})");
     let without = "This one was not made from a mesh.";

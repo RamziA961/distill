@@ -1,4 +1,5 @@
-//! Makes an exact mesh of a finished model, with sharp edges, if all its steps allow that.
+//! Gets the exact surface of a finished model, and a mesh of it with sharp edges, if all its steps
+//! allow that.
 
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use distill_script::{Script, ScriptValues};
 
 use crate::{FieldSource, SdfData, steps::StepProgram};
 
-/// Why there is no exact mesh of a model. Steps are counted from 0, and those that are switched off
+/// Why there is no exact surface of a model. Steps are counted from 0, and those that are switched off
 /// count too.
 #[derive(Debug, thiserror::Error)]
 pub enum NotExact {
@@ -24,8 +25,9 @@ pub enum NotExact {
     Read(#[from] ReadbackError),
 }
 
-/// Makes the exact mesh of a model as it was when [`SdfData::exact_mesher`] returned this. The model
-/// can change in the meantime, and the work can be done on any thread.
+/// Knows the exact surface of a model, and makes a mesh of it. Both are as they were when
+/// [`SdfData::exact_mesher`] returned this. The model can change in the meantime, and the work can be
+/// done on any thread.
 pub struct ExactMesher {
     steps: Vec<(Arc<Script>, ScriptValues)>,
     grid: SdfGrid,
@@ -36,7 +38,7 @@ pub struct ExactMesher {
 }
 
 impl SdfData {
-    /// What makes the exact mesh of this model, which starts from `source`. If one of the steps
+    /// What knows the exact surface of this model, which starts from `source`. If one of the steps
     /// prevents that, this says which.
     pub fn exact_mesher(
         &self,
@@ -77,12 +79,16 @@ impl ExactMesher {
     /// This compiles shaders and waits for the GPU, so do not run it on the thread that draws. To
     /// stop it, drop it.
     pub async fn mesh(&self, field: &SparseField) -> Result<TriangleMesh, NotExact> {
+        Ok(self.surface().await?.mesh(field).await?)
+    }
+
+    /// The exact surface, to ask for more than its mesh. This compiles shaders, and using it waits
+    /// for the GPU, as in [`Self::mesh`].
+    pub async fn surface(&self) -> Result<ExactSurface, NotExact> {
         let device = self.device.wgpu_device();
         let steps: Vec<_> = (self.steps.iter())
             .map(|(script, values)| (&**script, values))
             .collect();
-        let mut surface =
-            ExactSurface::new(device, &self.queue, &steps, &self.grid, self.blank).await?;
-        Ok(surface.mesh(field).await?)
+        Ok(ExactSurface::new(device, &self.queue, &steps, &self.grid, self.blank).await?)
     }
 }

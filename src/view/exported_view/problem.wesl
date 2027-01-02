@@ -1,5 +1,6 @@
 // Draws the triangles and edges of a mesh that are wrong, in the colour of their kind. They lie in the
-// surface of the mesh, so they are drawn as if they were a little closer to the camera.
+// surface of the mesh, so they are drawn as if they were a little closer to the camera. The surface can
+// show through the colour.
 
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip};
 

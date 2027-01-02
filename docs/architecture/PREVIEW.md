@@ -31,14 +31,20 @@ which is a picture made for an agent:
 
 ## Modes
 
-The window shows one of three things in the same place: the field, the mesh that an export
-would write, or the mesh that the object was made from. Switching between them reveals small
-differences that are hard to see side by side. A render does draw the result and the source
-mesh side by side, because an agent gets a single picture.
+The window shows one of four things in the same place: the field, the mesh that an export
+would write, the solid that CAD programs need, or the mesh that the object was made from.
+Switching between them reveals small differences that are hard to see side by side. A render
+does draw the result and the source mesh side by side, because an agent gets a single
+picture.
 
 Each is a mode with tools of its own, because a tool for a field, such as the section, means
 nothing for triangles. `Mode` says which one is on. The toolbar only has the tools of that
-mode, and whatever works on the field in the view stops in the other modes.
+mode, and whatever works on the field in the view stops in the other modes. While a mesh or
+solid is being made, a plain copy of the field stands in for it, without the section or
+another view, because their controls are not there. The preview itself stays as it is, as an
+agent can ask for a picture of it at any time. If there is nothing to show in the end, the
+view stays empty, so that nobody takes the field for what an export writes. That is also so
+if a step is broken, because the model is then not what the steps make.
 
 Both meshes are drawn in the same way, so that their triangles can be compared. Each
 triangle has one shade, and the light is always at the camera. The shader of the mesh also
@@ -51,6 +57,14 @@ file, in the background, when the mode is entered and whenever the result change
 Leaving the mode cancels this. Nothing is marked until the user asks for a kind of problem.
 Each problem then has a ring that stays large enough to see from far away, because most are
 smaller than a pixel.
+
+The mode for the solid shows whether the model can become a
+[solid with true faces](SOLIDS.md), or what is in the way and what usually helps. Places
+without a face are tinted, so that their shape can still be seen, and all problems have a
+ring from the start, because they are what someone came to see. It is the same view as for
+the exported mesh, as both show what an export could write: the work in the background, the
+list, the rings and the way to go from one to the next are shared. Only developer builds
+have this mode, because a solid cannot be exported yet.
 
 ## Views and the section
 

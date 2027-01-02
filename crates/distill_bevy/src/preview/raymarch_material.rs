@@ -72,6 +72,15 @@ impl From<&RaymarchValues> for PreviewView {
 }
 
 impl RaymarchMaterialExtension {
+    /// The same field, drawn as [`PreviewView::Shaded`] and without a section.
+    pub fn plain(&self) -> Self {
+        Self {
+            view: PreviewView::Shaded,
+            section: GpuSection::default(),
+            ..self.clone()
+        }
+    }
+
     fn values(&self) -> RaymarchValues {
         RaymarchValues {
             grid: self.grid,
@@ -104,7 +113,7 @@ pub fn march_steepness(measured: f32) -> f32 {
 
 /// [`SectionView`], in the form that the raymarcher reads it. The shader finds the plane in each
 /// preview's grid in the same way as [`SectionView::point`].
-#[derive(Clone, Copy, Debug, Default, ShaderType)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub struct GpuSection {
     /// The direction that the plane faces.
     direction: Vec3,

@@ -99,10 +99,10 @@ pub use pipeline::{
     CurrentWork, Pipeline, PipelineStatus, PipelineStep, SdfPipeline, StepError, StepKind, Work,
 };
 pub use preview::{
-    GridOutline, PreviewView, RaymarchMaterial, RaymarchRenderTarget, SECTION_CONTOUR_VOXELS,
-    SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR, SIGN_EDGE_COLOR, SIGN_SCALE_VOXELS,
-    SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE, SectionAxis, SectionPlane, SectionView,
-    SurfaceColor, ThinWalls,
+    GridOutline, PreviewSystems, PreviewView, RaymarchMaterial, RaymarchRenderTarget,
+    SECTION_CONTOUR_VOXELS, SECTION_INSIDE_COLOR, SECTION_OUTSIDE_COLOR, SIGN_EDGE_COLOR,
+    SIGN_SCALE_VOXELS, SIGN_THICK_COLOR, SIGN_THIN_COLOR, STEP_COUNT_SCALE, SectionAxis,
+    SectionPlane, SectionView, SurfaceColor, ThinWalls,
 };
 pub use script::{CompiledScript, SCRIPT_EXTENSION, ScriptModules, ScriptSource, Scripts};
 pub use sdf::{FieldAt, FieldHandle, FieldId, SdfData, SparseFields};

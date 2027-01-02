@@ -191,7 +191,7 @@ GitHub lists each time the website was published under the environment `distill-
 
 | Cargo feature | Default | Effect |
 | --- | --- | --- |
-| `distill-dev` | Yes | Shows a wireframe of the grid's box, and reloads files that change outside the app |
+| `distill-dev` | Yes | Shows a wireframe of the grid's box, reloads files that change outside the app, and shows [whether the model can become a solid](architecture/PREVIEW.md#modes) |
 | `trace` | No | Adds Bevy's tracing spans for profiling, for example with Tracy |
 | `gpu-tests` | No | Builds the tests that need a GPU |
 | `local`, of `distill_mcp` | Yes | Keeps the MCP server's tasks in its own memory, which only suits a server on the user's computer. Without it, the server offers no tasks |
