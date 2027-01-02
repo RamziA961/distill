@@ -43,18 +43,35 @@ impl Net {
         self.mesh.triangle(triangle).centroid().as_dvec3()
     }
 
+    /// The vertices where a side of a triangle starts and ends. `side` is its number in
+    /// [`beside`](Self::beside).
+    pub fn side(&self, triangle: usize, side: usize) -> [u32; 2] {
+        let corners = self.mesh.triangles[triangle];
+        [corners[side], corners[(side + 1) % 3]]
+    }
+
+    /// The sides between triangles for which `of` has different values.
+    pub fn borders<T: PartialEq>(&self, of: &[T]) -> Vec<[DVec3; 2]> {
+        let mut borders = Vec::new();
+        for (triangle, beside) in self.beside.iter().enumerate() {
+            for (side, other) in beside.iter().enumerate() {
+                // Both triangles have this side. It counts for the first.
+                let other = other.map(|other| other as usize);
+                if other.is_some_and(|other| triangle < other && of[triangle] != of[other]) {
+                    borders.push(self.side(triangle, side).map(|vertex| self.place(vertex)));
+                }
+            }
+        }
+        borders
+    }
+
     /// A triangle at a place where the mesh is not closed, or where two triangles beside each other
     /// do not face the same way. Both have no clear inside.
     pub fn opening(&self) -> Option<usize> {
-        let triangles = &self.mesh.triangles;
-        let side = |triangle: usize, side: usize| {
-            let corners = triangles[triangle];
-            [corners[side], corners[(side + 1) % 3]]
-        };
         let is_closed = |triangle: usize, number: usize| {
             self.beside[triangle][number].is_some_and(|other| {
-                let [from, to] = side(triangle, number);
-                (0..3).any(|number| side(other as usize, number) == [to, from])
+                let [from, to] = self.side(triangle, number);
+                (0..3).any(|number| self.side(other as usize, number) == [to, from])
             })
         };
         (0..self.len()).find(|triangle| !(0..3).all(|number| is_closed(*triangle, number)))

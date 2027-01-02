@@ -78,7 +78,7 @@ fn facing(
 #[cfg(test)]
 mod tests {
     use bevy::{math::DVec3, tasks::block_on};
-    use distill_solid::Kind as Cause;
+    use distill_solid::{FaceMap, Kind as Cause};
 
     use super::*;
 
@@ -93,7 +93,7 @@ mod tests {
                 triangles: vec![[0, 1, 2], [3, 5, 4]],
             },
             voxel: 0.5,
-            faces: 0,
+            faces: FaceMap::default(),
             problems,
         }))
     }

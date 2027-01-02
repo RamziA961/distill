@@ -10,7 +10,7 @@ use super::{Lengths, MeasureGizmos, field::ModelField};
 use crate::{
     object::OpenObject,
     ui::theme::{self, space},
-    view::camera::pointer::{CameraView, ViewPointer},
+    view::camera::pointer::{CameraView, ViewPointer, ray_within},
 };
 
 /// The radius of the marks the tools draw at points, in logical pixels.
@@ -83,13 +83,8 @@ impl Frame<'_> {
     /// The surface that the preview draws under the cursor, wherever the cursor is.
     pub(super) fn surface_at_cursor(&self) -> Option<Surface> {
         let ray = self.view.ray(self.cursor?)?;
-        let grid_from_world = self.world_from_grid.affine().inverse();
-        surface_hit(
-            &self.field,
-            grid_from_world.transform_point3(ray.origin),
-            grid_from_world.transform_vector3(*ray.direction),
-            self.kept,
-        )
+        let (origin, direction) = ray_within(ray, &self.world_from_grid);
+        surface_hit(&self.field, origin, direction, self.kept)
     }
 
     /// Marks `point` with a small sphere that has a radius of about [`MARK_PIXELS`] on screen.

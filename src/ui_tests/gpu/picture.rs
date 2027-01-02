@@ -6,6 +6,7 @@ use bevy::{
     asset::RenderAssetUsages,
     camera::{RenderTarget, Viewport},
     render::{
+        RenderPlugin,
         render_resource::TextureFormat,
         view::screenshot::{Screenshot, ScreenshotCaptured},
     },
@@ -14,12 +15,17 @@ use bevy::{
 use super::*;
 use crate::view::resolution::PixelSize;
 
+/// Draws nothing until all shaders for it are compiled, so that nothing is missing from a picture.
+pub(super) fn complete_render_plugin() -> RenderPlugin {
+    RenderPlugin {
+        synchronous_pipeline_compilation: true,
+        ..crate::gpu::render_plugin()
+    }
+}
+
 /// An app that shows the cow, whose pictures are complete.
 pub(super) fn app_with_cow() -> TestApp {
-    let mut render = crate::gpu::render_plugin();
-    // Nothing may be missing from a picture because its shader is still compiling.
-    render.synchronous_pipeline_compilation = true;
-    let mut app = TestApp::rendering(Some(First::File(cow())), render);
+    let mut app = TestApp::rendering(Some(First::File(cow())), complete_render_plugin());
     run_steps(&mut app);
     // The floor only moves below the model once the model has been measured.
     for _ in 0..100 {

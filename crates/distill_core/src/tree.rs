@@ -1,8 +1,8 @@
 //! Sorts triangles into a tree of boxes, so that a search can skip whole boxes instead of looking at
 //! every triangle.
 //!
-//! [`Bvh`](crate::Bvh) uses it to find how far a mesh is, and [`MeshCheck`](crate::MeshCheck) to find
-//! triangles that cut through each other.
+//! [`Bvh`](crate::Bvh) uses it to find how far a mesh is, [`MeshCheck`](crate::MeshCheck) to find
+//! triangles that cut through each other, and [`Raycaster`](crate::Raycaster) to find what a ray meets.
 
 use std::ops::Range;
 

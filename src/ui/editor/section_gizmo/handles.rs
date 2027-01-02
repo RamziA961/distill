@@ -8,7 +8,7 @@ use distill_bevy::SectionView;
 use distill_core::SdfGrid;
 
 use super::SectionGizmos;
-use crate::view::camera::pointer::CameraView;
+use crate::view::camera::pointer::{CameraView, ray_within};
 
 /// The length of the arrow, as a fraction of the grid's side.
 const ARROW_LENGTH: f32 = 0.3;
@@ -79,13 +79,8 @@ impl Handles {
     /// How far along a line it is to the point closest to `ray`, which is in the world. The line
     /// goes through `origin` in the unit direction `axis`, both in the grid's space.
     pub(super) fn along_ray(&self, origin: Vec3, axis: Vec3, ray: Ray3d) -> Option<f32> {
-        let grid_from_world = self.world_from_grid.affine().inverse();
-        closest_along_line(
-            origin,
-            axis,
-            grid_from_world.transform_point3(ray.origin),
-            grid_from_world.transform_vector3(*ray.direction),
-        )
+        let (from, along) = ray_within(ray, &self.world_from_grid);
+        closest_along_line(origin, axis, from, along)
     }
 
     /// How far `cursor` is from the handle `part` on screen, if all of the handle is in view.

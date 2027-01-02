@@ -19,13 +19,9 @@ use bevy_egui::EguiPrimaryContextPass;
 use crate::{
     lengths::{Lengths, number},
     measure::ModelTotals,
-    view::mode::in_field_mode,
+    view::{camera::pointer::Click, mode::in_field_mode},
 };
 use view::{Frame, Labels, Surface, View};
-
-/// How far the cursor may move between pressing and releasing the button for this to be a click
-/// and not a drag, in logical pixels.
-const CLICK_PIXELS: f32 = 4.0;
 
 /// The colour of the mark at the point under the cursor.
 const HOVER_COLOR: Color = Color::WHITE;
@@ -81,29 +77,4 @@ fn configure(mut store: ResMut<GizmoConfigStore>) {
     let (config, _) = store.config_mut::<MeasureGizmos>();
     config.depth_bias = -1.0;
     config.line.width = 2.0;
-}
-
-/// A press of the left button. It becomes a click if the button is released near where it was
-/// pressed.
-#[derive(Debug, Default)]
-struct Click(Option<Vec2>);
-
-impl Click {
-    /// Starts a press with the cursor at `cursor`.
-    fn press(&mut self, cursor: Option<Vec2>) {
-        self.0 = cursor;
-    }
-
-    /// Whether the button was released in this frame and the press was a click.
-    fn clicked(&mut self, buttons: &ButtonInput<MouseButton>, cursor: Option<Vec2>) -> bool {
-        let clicked = buttons.just_released(MouseButton::Left)
-            && self
-                .0
-                .zip(cursor)
-                .is_some_and(|(pressed, cursor)| pressed.distance(cursor) <= CLICK_PIXELS);
-        if !buttons.pressed(MouseButton::Left) {
-            self.0 = None;
-        }
-        clicked
-    }
 }

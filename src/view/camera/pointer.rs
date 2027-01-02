@@ -1,5 +1,5 @@
 //! The pointer over the 3D view: where it is, what it points at, and whether it is over the view
-//! and not over an editor window.
+//! and not over an editor window. It also tells a click from a drag.
 
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use bevy_egui::input::EguiWantsInput;
@@ -19,6 +19,35 @@ pub fn pointer_over_view(window: &Window, camera: &Camera, egui: &EguiWantsInput
                 .logical_viewport_rect()
                 .is_some_and(|rect| rect.contains(cursor))
         })
+}
+
+/// How far the cursor may move between pressing and releasing the button for this to be a click
+/// and not a drag, in logical pixels.
+const CLICK_PIXELS: f32 = 4.0;
+
+/// A press of the left button. It becomes a click if the button is released near where it was
+/// pressed.
+#[derive(Debug, Default)]
+pub struct Click(Option<Vec2>);
+
+impl Click {
+    /// Starts a press with the cursor at `cursor`.
+    pub fn press(&mut self, cursor: Option<Vec2>) {
+        self.0 = cursor;
+    }
+
+    /// Whether the button was released in this frame and the press was a click.
+    pub fn clicked(&mut self, buttons: &ButtonInput<MouseButton>, cursor: Option<Vec2>) -> bool {
+        let clicked = buttons.just_released(MouseButton::Left)
+            && self
+                .0
+                .zip(cursor)
+                .is_some_and(|(pressed, cursor)| pressed.distance(cursor) <= CLICK_PIXELS);
+        if !buttons.pressed(MouseButton::Left) {
+            self.0 = None;
+        }
+        clicked
+    }
 }
 
 /// The pointer, relative to the view of the app's camera.
@@ -45,6 +74,16 @@ impl ViewPointer<'_, '_> {
     pub fn is_over_view(&self) -> bool {
         pointer_over_view(&self.window, self.camera.0, &self.egui)
     }
+}
+
+/// The origin and the direction of `ray`, which is in the world, in the space of something with this
+/// `placement`. The direction can have any length.
+pub fn ray_within(ray: Ray3d, placement: &GlobalTransform) -> (Vec3, Vec3) {
+    let from_world = placement.affine().inverse();
+    (
+        from_world.transform_point3(ray.origin),
+        from_world.transform_vector3(*ray.direction),
+    )
 }
 
 /// How a camera maps the world onto the window.

@@ -39,8 +39,8 @@ order is:
 5. [`distill_gpu`](https://ramzia961.github.io/distill/docs/distill_gpu/index.html): how the
    GPU does the work.
 6. [`distill_solid`](https://ramzia961.github.io/distill/docs/distill_solid/index.html): how
-   a model becomes a solid with flat and round faces, and a STEP file. Nothing else needs it
-   yet.
+   a model becomes a solid with flat and round faces, and a STEP file. The app uses it to
+   show what is in the way of a solid.
 
 Every shader has a page too: those of the
 [library](https://ramzia961.github.io/distill/docs/distill_script/shaders/index.html) and

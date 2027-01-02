@@ -61,6 +61,7 @@
 
 mod build;
 mod check;
+mod face_map;
 mod fit;
 #[cfg(test)]
 mod formulas;
@@ -76,6 +77,7 @@ mod surface;
 
 pub use build::build;
 pub use check::{Checked, check};
+pub use face_map::{FaceMap, MappedFace, Shape};
 pub use problem::{Kind, Problem};
 pub use recognise::{Cause, Face, Faces, Place, recognise};
 pub use solid::Solid;

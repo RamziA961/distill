@@ -10,6 +10,7 @@ use std::ops::ControlFlow;
 use bevy::{prelude::*, render::renderer::RenderDevice};
 use distill_bevy::{FieldId, Pipeline, PipelineStatus, PreviewSystems, SdfData, SdfPipeline};
 use distill_core::{MeshCheck, SdfGrid, TriangleMesh, parallel};
+use distill_solid::FaceMap;
 
 use crate::{
     error::UserError,
@@ -22,11 +23,13 @@ use crate::{
         triangles::usual_edge,
     },
 };
-use drawing::{Drawing, MarkerMaterial, Marks};
+use drawing::{Drawing, Lines, MarkerMaterial, Marks};
+pub use faces::SolidFaces;
 pub use problems::Kind;
 use problems::{Problem, in_mesh, in_solid};
 
 mod drawing;
+mod faces;
 mod problems;
 mod stand_in;
 
@@ -55,6 +58,13 @@ impl Plugin for ExportedViewPlugin {
                 )
                     .chain(),
             );
+        // The condition lets the compiler leave these out of a build without the mode for the solid.
+        if OFFERS_SOLID {
+            // Something that was just made only has its place in the view after that frame, so these come
+            // before `make`.
+            let choose = (faces::choose, faces::highlight).chain();
+            app.add_systems(Update, choose.after(put_tools_away).before(make));
+        }
     }
 }
 
@@ -101,6 +111,8 @@ enum Stage {
 /// What has been made, but is not drawn yet.
 struct Made {
     drawing: Drawing,
+    /// Those that the user can point at, if it is a solid.
+    faces: Option<SolidFaces>,
     found: Found,
 }
 
@@ -316,7 +328,7 @@ fn make(world: &mut World) {
         Stage::Making(making) => match making.advance(world.resource::<RenderDevice>()) {
             ControlFlow::Continue(making) => Stage::Making(making),
             ControlFlow::Break(Ok(made)) => {
-                draw(world, made.drawing, mode);
+                draw(world, made.drawing, made.faces, mode);
                 Stage::Shown(made.found)
             }
             ControlFlow::Break(Err(error)) => fail(world, error, mode),
@@ -346,9 +358,12 @@ impl Made {
             problems: in_mesh::find(&mesh, &check),
         };
         parallel::pause().await;
-        let edge_length = usual_edge(mesh.iter_triangles());
+        let lines = Lines::Triangles {
+            edge_length: usual_edge(mesh.iter_triangles()),
+        };
         Self {
-            drawing: Drawing::new(&mesh, &found.problems, Some(edge_length)),
+            drawing: Drawing::new(&mesh, &found.problems, lines),
+            faces: None,
             found,
         }
     }
@@ -357,13 +372,19 @@ impl Made {
         let totals = Totals::of_mesh(&examined.mesh);
         parallel::pause().await;
         let found = Found {
-            made_of: MadeOf::Faces(examined.faces),
+            made_of: MadeOf::Faces(examined.faces.faces.len()),
             totals,
             problems: in_solid::find(&examined).await,
         };
         parallel::pause().await;
+        let FaceMap {
+            faces,
+            of_triangles,
+            edges,
+        } = examined.faces;
         Self {
-            drawing: Drawing::new(&examined.mesh, &found.problems, None),
+            drawing: Drawing::new(&examined.mesh, &found.problems, Lines::Outline(edges)),
+            faces: Some(SolidFaces::new(&examined.mesh, faces, of_triangles).await),
             found,
         }
     }
@@ -378,9 +399,12 @@ fn clear(world: &mut World) {
 }
 
 /// Draws what was made, which is then shown in this `mode`.
-fn draw(world: &mut World, drawing: Drawing, mode: Mode) {
+fn draw(world: &mut World, drawing: Drawing, faces: Option<SolidFaces>, mode: Mode) {
     if let Some(parent) = add_drawn(world, mode) {
         drawing.spawn(world, parent);
+        if let Some(faces) = faces {
+            world.entity_mut(parent).insert(faces);
+        }
     }
 }
 

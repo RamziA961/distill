@@ -5,6 +5,7 @@ use std::f64::consts::{PI, TAU};
 use glam::DVec3;
 
 use crate::{
+    face_map::FaceMap,
     net::Net,
     path::{distance_to_piece, lengths},
     spline::Spline,
@@ -106,6 +107,26 @@ pub(crate) struct Circle {
 }
 
 impl Solid {
+    /// Where the faces are, and lines along the calculated edges. There can be more faces than were
+    /// [found](crate::Faces::list), because a whole ball is cut in two, for example.
+    pub fn face_map(&self) -> FaceMap {
+        let edges = (self.edges.iter()).flat_map(|edge| match &edge.curve {
+            // Lines that are shorter than a pixel have gaps between them on the screen, so a straight
+            // edge is a single line.
+            Curve::Line { from, to } => vec![[*from, *to]],
+            curve => curve.short_pieces(self.net.voxel),
+        });
+        FaceMap::new(
+            &self.net,
+            self.faces.iter().map(|face| (face.surface, face.faces_out)),
+            self.of_triangles
+                .iter()
+                .map(|face| Some(*face as u32))
+                .collect(),
+            edges.collect(),
+        )
+    }
+
     /// How close two points have to be to count as one.
     pub(crate) fn exact(&self) -> f64 {
         /// The least that this is, in voxels. Rounding is always smaller.
@@ -193,6 +214,11 @@ impl Curve {
     /// The same as straight lines from one point to the next.
     pub fn pieces(&self, pieces: u32) -> Vec<[DVec3; 2]> {
         self.points(pieces).array_windows().copied().collect()
+    }
+
+    /// The same, with as many pieces as it takes for none to be longer than about `longest`.
+    pub fn short_pieces(&self, longest: f64) -> Vec<[DVec3; 2]> {
+        self.pieces((self.length() / longest).ceil().max(1.0) as u32)
     }
 
     /// About how long the curve is.

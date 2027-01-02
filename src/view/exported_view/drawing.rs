@@ -1,5 +1,5 @@
-//! What draws an exported mesh or solid and its problems: the surface, with the wrong triangles and
-//! edges in a bright colour on top, and a ring around each problem.
+//! What draws an exported mesh or solid and its problems: the surface with its edges, the wrong
+//! triangles and edges in a bright colour on top, and a ring around each problem.
 
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -8,6 +8,7 @@ use bevy::{
         visibility::NoFrustumCulling,
     },
     light::NotShadowCaster,
+    math::DVec3,
     mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
@@ -22,10 +23,10 @@ use super::problems::{Kind, Problem, corners};
 use crate::view::triangles::{TriangleMaterial, WithoutEdges};
 
 pub(super) fn plugin(app: &mut App) {
-    embedded_asset!(app, "problem.wesl");
+    embedded_asset!(app, "overlay.wesl");
     embedded_asset!(app, "marker.wesl");
     app.add_plugins((
-        MaterialPlugin::<ProblemMaterial>::default(),
+        MaterialPlugin::<OverlayMaterial>::default(),
         MaterialPlugin::<MarkerMaterial>::default(),
     ));
 }
@@ -33,20 +34,24 @@ pub(super) fn plugin(app: &mut App) {
 /// The colour of the mesh.
 const COLOR: LinearRgba = LinearRgba::rgb(0.42, 0.47, 0.5);
 
-/// Draws the triangles and edges that are wrong, in front of the surface that they lie in.
+/// The colour of the edges of a solid.
+const OUTLINE: LinearRgba = LinearRgba::rgb(0.01, 0.013, 0.018);
+
+/// Draws triangles and lines in one colour, in front of the surface that they lie in. These are the
+/// edges of a solid, a face that the user has chosen, and whatever is wrong.
 #[derive(Asset, AsBindGroup, Clone, Debug, TypePath)]
-pub(super) struct ProblemMaterial {
+pub(super) struct OverlayMaterial {
     #[uniform(0)]
-    color: LinearRgba,
+    pub(super) color: LinearRgba,
 }
 
-impl Material for ProblemMaterial {
+impl Material for OverlayMaterial {
     fn vertex_shader() -> ShaderRef {
-        "embedded://distill/view/exported_view/problem.wesl".into()
+        "embedded://distill/view/exported_view/overlay.wesl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "embedded://distill/view/exported_view/problem.wesl".into()
+        "embedded://distill/view/exported_view/overlay.wesl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode {
@@ -99,13 +104,21 @@ impl Material for MarkerMaterial {
 #[derive(Component)]
 pub(super) struct Marks(pub(super) Kind);
 
+/// The lines that are drawn on the surface.
+pub(super) enum Lines {
+    /// The edges of its triangles, if the user wants them. Their usual length is `edge_length`.
+    Triangles { edge_length: f32 },
+    /// These, which are the edges of a solid. Its triangles mean nothing.
+    Outline(Vec<[DVec3; 2]>),
+}
+
 /// The meshes to draw. Making them takes a while for a large mesh, so this is done in
 /// the background.
 pub(super) struct Drawing {
     surface: Mesh,
     /// The box around the surface, without which Bevy would look for it on the window's thread.
     bounds: Option<Aabb>,
-    edge_length: Option<f32>,
+    lines: Lines,
     marks: Vec<(Kind, Marked)>,
 }
 
@@ -117,12 +130,11 @@ struct Marked {
 }
 
 impl Drawing {
-    /// Draws `mesh` and marks its `problems`. `edge_length` is about how long the edges of its
-    /// triangles are, or `None` if they are never drawn.
+    /// Draws `mesh` with these `lines`, and marks its `problems`.
     pub(super) fn new(
         mesh: &TriangleMesh,
         problems: &[(Kind, Vec<Problem>)],
-        edge_length: Option<f32>,
+        lines: Lines,
     ) -> Self {
         // The shader needs the three corners of a triangle after each other, so no two triangles
         // share a vertex.
@@ -141,7 +153,7 @@ impl Drawing {
         Self {
             bounds: surface.get_aabb(),
             surface,
-            edge_length,
+            lines,
             marks: marks.collect(),
         }
     }
@@ -149,10 +161,11 @@ impl Drawing {
     /// Adds what draws the mesh to the entity `parent`.
     pub(super) fn spawn(self, world: &mut World, parent: Entity) {
         let surface = add(world, self.surface);
-        let shading = add(
-            world,
-            TriangleMaterial::new(COLOR, self.edge_length.unwrap_or_default()),
-        );
+        let edge_length = match self.lines {
+            Lines::Triangles { edge_length } => edge_length,
+            Lines::Outline(_) => 0.0,
+        };
+        let shading = add(world, TriangleMaterial::new(COLOR, edge_length));
         let mut surface = world.spawn((
             ChildOf(parent),
             Mesh3d(surface),
@@ -162,30 +175,55 @@ impl Drawing {
         if let Some(bounds) = self.bounds {
             surface.insert(bounds);
         }
-        if self.edge_length.is_none() {
+        if let Lines::Outline(lines) = self.lines {
             surface.insert(WithoutEdges);
+            let ends = lines.iter().flatten().map(|end| end.as_vec3()).collect();
+            if let Some(outline) = overlay(PrimitiveTopology::LineList, ends) {
+                draw_over(world, parent, outline, OUTLINE);
+            }
         }
         for (kind, marked) in self.marks {
             let color = LinearRgba::from_f32_array_no_alpha(kind.color());
             let rings = add(world, marked.rings);
             let ring = add(world, MarkerMaterial { color, picked: -1 });
-            let always = (NoFrustumCulling, NotShadowCaster);
             let marks = (Marks(kind), Transform::default(), Visibility::Hidden);
             let marks = world.spawn((ChildOf(parent), marks)).id();
             world.spawn((
                 ChildOf(marks),
                 Mesh3d(rings),
                 MeshMaterial3d(ring),
-                always.clone(),
+                NoFrustumCulling,
+                NotShadowCaster,
             ));
             if let Some(corners) = marked.corners {
-                let corners = Mesh3d(add(world, corners));
-                let color = color.with_alpha(kind.opacity());
-                let bright = MeshMaterial3d(add(world, ProblemMaterial { color }));
-                world.spawn((ChildOf(marks), corners, bright, always));
+                draw_over(world, marks, corners, color.with_alpha(kind.opacity()));
             }
         }
     }
+}
+
+/// Draws `mesh` in one `color` over the surface, as a child of `parent`. [`triangles_over`] makes such a
+/// mesh.
+pub(super) fn draw_over(
+    world: &mut World,
+    parent: Entity,
+    mesh: Mesh,
+    color: LinearRgba,
+) -> EntityWorldMut<'_> {
+    let mesh = Mesh3d(add(world, mesh));
+    let material = MeshMaterial3d(add(world, OverlayMaterial { color }));
+    world.spawn((
+        ChildOf(parent),
+        mesh,
+        material,
+        NoFrustumCulling,
+        NotShadowCaster,
+    ))
+}
+
+/// The triangles with these `corners`, or `None` if there are none.
+pub(super) fn triangles_over(corners: Vec<Vec3>) -> Option<Mesh> {
+    overlay(PrimitiveTopology::TriangleList, corners)
 }
 
 fn add<A: Asset>(world: &mut World, asset: A) -> Handle<A> {
@@ -206,7 +244,11 @@ fn corners_of(kind: Kind, problems: &[Problem]) -> Option<Mesh> {
         }
     };
     let corners = problems.iter().flat_map(|problem| &problem.corners);
-    let corners: Vec<Vec3> = corners.copied().collect();
+    overlay(topology, corners.copied().collect())
+}
+
+/// Triangles or lines for an [`OverlayMaterial`], or `None` if there are none.
+fn overlay(topology: PrimitiveTopology, corners: Vec<Vec3>) -> Option<Mesh> {
     (!corners.is_empty())
         .then(|| empty(topology).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners))
 }

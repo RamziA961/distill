@@ -13,10 +13,12 @@ mod crossings;
 mod glb;
 mod gltf;
 mod obj;
+mod raycast;
 pub(crate) mod sides;
 mod stl;
 
 pub use check::MeshCheck;
+pub use raycast::Raycaster;
 
 /// The reasons a mesh file could not be read. Lines and triangles are counted from 1.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

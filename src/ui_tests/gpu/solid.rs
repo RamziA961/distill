@@ -1,12 +1,19 @@
 //! Tests of the mode that shows whether the model can become a solid, and what is in the way.
 
-use bevy::camera::visibility::RenderLayers;
+use bevy::{
+    camera::visibility::RenderLayers,
+    input::{ButtonState, mouse::MouseButtonInput},
+};
 use distill_bevy::{PreviewView, RaymarchMaterial, RaymarchRenderTarget, SectionView};
 use distill_solid::Kind::{self, FreeShape, SoftSeam, TooSmall};
 
-use super::*;
+use super::{
+    picture::{complete_render_plugin, picture},
+    *,
+};
 use crate::view::{
-    exported_view::{self, ExportedTools, ExportedView, MadeOf, Progress},
+    camera::MainCamera,
+    exported_view::{self, ExportedTools, ExportedView, MadeOf, Progress, SolidFaces},
     mode::Mode,
 };
 
@@ -30,7 +37,7 @@ const FULL: &str = "fn sdf(p: vec3<f32>, d: f32) -> f32 { return -1.0; }";
 /// A new object with a step that has this `script`, in the mode for the solid.
 fn solid_of(script: &str) -> TestApp {
     let first = Some(First::Blank { size: 2.0 });
-    let mut app = TestApp::rendering(first, crate::gpu::render_plugin());
+    let mut app = TestApp::rendering(first, complete_render_plugin());
     add_script(&mut app, script);
     app.enter(Icon::Solid);
     app
@@ -243,6 +250,166 @@ fn the_plain_model_follows_a_change_during_the_work() {
         let (_, field, _) = preview.1;
         field != before.1.1
     });
+}
+
+/// The picture looks down on the box, so its middle column goes from the top across an edge to the front.
+#[tag(export)]
+#[test]
+fn a_dark_line_follows_the_edges_in_this_mode_only() {
+    let mut app = solid_of(BOX);
+    wait(&mut app);
+    let has_line = |app: &mut TestApp| {
+        let picture = picture(app, None);
+        let column: Vec<u8> = (0..picture.height())
+            .map(|y| picture.get_pixel(picture.width() / 2, y)[1])
+            .collect();
+        let light = 100;
+        assert!(column.iter().any(|green| *green > light), "no box");
+        // The line is a pixel wide, and can lie between two.
+        column.windows(5).any(|near| {
+            let beside = near[0].min(near[4]);
+            beside > light && near[2] < beside - 30
+        })
+    };
+    assert!(has_line(&mut app));
+    app.enter(Icon::Field);
+    assert!(!has_line(&mut app));
+}
+
+/// Moves the pointer to where `point`, which is in the space of the model, is drawn.
+fn point_at(app: &mut TestApp, point: Vec3) {
+    let world = app.app.world_mut();
+    let mut solids = world.query_filtered::<&GlobalTransform, With<SolidFaces>>();
+    let point = solids.single(world).unwrap().transform_point(point);
+    let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<MainCamera>>();
+    let (camera, placement) = cameras.single(world).unwrap();
+    let at = camera.world_to_viewport(placement, point).unwrap();
+    let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+    windows
+        .single_mut(world)
+        .unwrap()
+        .set_cursor_position(Some(at));
+    app.frame();
+}
+
+/// Presses or releases the left button where the pointer is.
+fn press(app: &mut TestApp, state: ButtonState) {
+    let world = app.app.world_mut();
+    let mut windows = world.query_filtered::<Entity, With<PrimaryWindow>>();
+    let window = windows.single(world).unwrap();
+    world.write_message(MouseButtonInput {
+        button: MouseButton::Left,
+        state,
+        window,
+    });
+    app.frame();
+}
+
+/// How many parts the drawing of the solid has. Each face that stands out adds one.
+fn parts(app: &mut TestApp) -> usize {
+    let world = app.app.world_mut();
+    let mut solids = world.query_filtered::<&Children, With<SolidFaces>>();
+    solids.single(world).unwrap().len()
+}
+
+/// Clicks where the pointer is.
+fn click(app: &mut TestApp) {
+    press(app, ButtonState::Pressed);
+    press(app, ButtonState::Released);
+}
+
+/// The front of the box is 1 wide and 0.8 high, and the top is 1 wide and 0.6 deep.
+#[tag(export)]
+#[test]
+fn a_click_says_what_a_face_is() {
+    const FRONT: Vec3 = Vec3::new(0.1, 0.1, 0.3);
+    const TOP: Vec3 = Vec3::new(0.1, 0.4, 0.1);
+    const BESIDE: Vec3 = Vec3::new(0.8, 0.1, 0.3);
+    let mut app = solid_of(BOX);
+    wait(&mut app);
+    let says = |app: &mut TestApp, area: &str| {
+        app.settle();
+        app.shows(&format!("Flat face  ·  area {area}"))
+    };
+    point_at(&mut app, BESIDE);
+    let plain = parts(&mut app);
+
+    point_at(&mut app, FRONT);
+    assert_eq!(parts(&mut app), plain + 1);
+    assert!(!says(&mut app, "0.8000"), "only a click selects");
+    click(&mut app);
+    assert_eq!(parts(&mut app), plain + 1);
+    assert!(says(&mut app, "0.8000"));
+
+    // The camera turns with the drag, and the front stays selected.
+    point_at(&mut app, TOP);
+    assert_eq!(parts(&mut app), plain + 2);
+    press(&mut app, ButtonState::Pressed);
+    point_at(&mut app, BESIDE);
+    press(&mut app, ButtonState::Released);
+    assert!(says(&mut app, "0.8000"));
+
+    point_at(&mut app, TOP);
+    click(&mut app);
+    assert!(says(&mut app, "0.6000"));
+    point_at(&mut app, BESIDE);
+    assert_eq!(parts(&mut app), plain + 1);
+    click(&mut app);
+    assert!(!app.shows("Flat face"));
+    assert_eq!(parts(&mut app), plain);
+
+    point_at(&mut app, FRONT);
+    click(&mut app);
+    assert!(says(&mut app, "0.8000"));
+    for icon in [Icon::Field, Icon::Solid] {
+        app.enter(icon);
+    }
+    assert!(!says(&mut app, "0.8000"), "the mode starts afresh");
+}
+
+/// The upper half of the egg is cut off, which leaves a flat face with a radius of 0.6.
+#[tag(export)]
+#[test]
+fn faces_can_be_selected_before_there_is_a_solid() {
+    let mut app = solid_of(
+        &EGG.replace("return", "return max(p.y,")
+            .replace("0.6);", "0.6));"),
+    );
+    assert_eq!(wait(&mut app).1, [(FreeShape, 1)]);
+    point_at(&mut app, Vec3::new(0.0, 0.0, 0.1));
+    click(&mut app);
+    app.settle();
+    assert!(app.shows("Flat face  ·  area 1.131"));
+    // This is on the round part, which has no face.
+    point_at(&mut app, Vec3::new(0.0, -0.1, 0.5787));
+    click(&mut app);
+    app.settle();
+    assert!(!app.shows("Flat face  ·  area 1.131"));
+}
+
+/// The model is drawn much smaller than it is. The pointer rests beside it while the solid is made, and
+/// would be on it if it were as large as it is.
+#[tag(export)]
+#[test]
+fn a_new_solid_is_not_pointed_at_from_beside_it() {
+    let large = BOX.replace("0.5, 0.4, 0.3", "10.0, 8.0, 6.0");
+    let first = Some(First::Blank { size: 40.0 });
+    let mut app = TestApp::rendering(first, complete_render_plugin());
+    add_script(&mut app, &large);
+    app.enter(Icon::Solid);
+    wait(&mut app);
+    point_at(&mut app, Vec3::new(13.0, 0.0, 0.0));
+    let plain = parts(&mut app);
+
+    add_script(&mut app, &large);
+    app.run_until(|app| found(app).is_none());
+    while found(&app).is_none() {
+        app.frame();
+    }
+    for _ in 0..3 {
+        assert_eq!(parts(&mut app), plain);
+        app.frame();
+    }
 }
 
 /// The list has the same button as for the mesh, but is there at first.

@@ -31,7 +31,7 @@ mod tests;
 use distill_core::{Aabb, Distances, TriangleMesh};
 use glam::DVec3;
 
-use crate::{net::Net, samples::Samples, surface::Surface};
+use crate::{face_map::FaceMap, net::Net, samples::Samples, surface::Surface};
 use draft::Draft;
 
 /// Finds the faces of a model. `mesh` says roughly where its surface is and has triangles about as
@@ -121,6 +121,16 @@ impl Faces {
     /// triangle that lies across an edge belongs to one of the faces there.
     pub fn of_triangles(&self) -> &[Option<u32>] {
         &self.of_triangles
+    }
+
+    /// Where the faces are. The edges follow sides of triangles, so they are only roughly right.
+    pub fn face_map(&self) -> FaceMap {
+        FaceMap::new(
+            &self.net,
+            self.list.iter().map(|face| (face.surface, face.faces_out)),
+            self.of_triangles.clone(),
+            self.net.borders(&self.of_triangles),
+        )
     }
 
     /// The places that no surface fits, from the largest.
